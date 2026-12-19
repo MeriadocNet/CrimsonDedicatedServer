@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(PartyTest LANGUAGES CXX)
+set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
+add_executable(PartyTest test_mesh.cpp ../../Native/WorldLink.cpp)
+target_compile_features(PartyTest PRIVATE cxx_std_20)
+target_compile_definitions(PartyTest PRIVATE COOP_WORLDLINK_TESTS NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(PartyTest PRIVATE ../../Native "${CDMP}/src/src")
+target_link_libraries(PartyTest PRIVATE "${CDMP}/build/RelWithDebInfo/cdmp_common.lib" ws2_32 bcrypt)
