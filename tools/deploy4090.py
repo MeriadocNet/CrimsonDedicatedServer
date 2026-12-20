@@ -223,7 +223,7 @@ def auto_bind(interactive):
 
 
 def network(args, *, write):
-    cfg = {"BindAddress": "127.0.0.1", "Port": 31337, "Capacity": 8, "OpenJoin": True}
+    cfg = {"BindAddress": "127.0.0.1", "Port": 31337, "Capacity": 16, "OpenJoin": True}
     if os.path.lexists(SETTINGS):
         cfg = json.loads(plain(SETTINGS).read_bytes())
     address, port = cfg["BindAddress"], cfg["Port"]
@@ -234,7 +234,7 @@ def network(args, *, write):
         if args.capacity is not None:
             cfg["Capacity"] = args.capacity
         elif args.interactive:
-            cfg["Capacity"] = int(input(f"Real players (2-8) [{cfg['Capacity']}]: ").strip() or cfg["Capacity"])
+            cfg["Capacity"] = int(input(f"Real players (2-16) [{cfg['Capacity']}]: ").strip() or cfg["Capacity"])
         if args.bind == "auto":
             address = auto_bind(args.interactive)
         elif args.bind is not None:
@@ -246,7 +246,7 @@ def network(args, *, write):
             port = int(input(f"TCP and UDP port [{port}]: ").strip() or port)
         port = args.port if args.port is not None else port
     ip, port = endpoint(address, port)
-    need(type(cfg.get("Capacity")) is int and 2 <= cfg["Capacity"] <= 8, "Player count must be 2-8.")
+    need(type(cfg.get("Capacity")) is int and 2 <= cfg["Capacity"] <= 16, "Player count must be 2-16.")
     need(type(cfg.get("OpenJoin", False)) is bool, "OpenJoin must be true or false.")
     # Never listen, send traffic, or change the firewall during configuration.
     with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
@@ -403,7 +403,7 @@ def main(argv=None):
         if name in ("install", "network"):
             p.add_argument("--bind", help="Local IPv4, 0.0.0.0 for all IPv4 interfaces, or auto.")
             p.add_argument("--port", type=int)
-            p.add_argument("--capacity", type=int, choices=range(2, 9))
+            p.add_argument("--capacity", type=int, choices=range(2, 17))
             p.add_argument("--open-join", action=argparse.BooleanOptionalAction, default=None,
                            help="Allow players to join with an address and port. Enabled on fresh deployments.")
             p.add_argument("--non-interactive", action="store_true")

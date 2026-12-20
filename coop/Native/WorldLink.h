@@ -14,7 +14,7 @@ struct WorldLinkState {
 
 struct WorldLinks {
     bool multiple{};
-    std::array<WorldLinkState,8> slots{};
+    std::array<WorldLinkState,16> slots{};
 };
 
 // Process-lifetime ASI. Call once after selecting a supported 4090 layout.
@@ -66,7 +66,7 @@ public:
 using Exchange = int (*)(unsigned, uint64_t*, const void*, void*, unsigned);
 class MultiLink {
     struct Slot { Session session; uint64_t generation{}; };
-    std::array<Slot,8> slots_{};
+    std::array<Slot,16> slots_{};
     bool host_{};
 public:
     MultiLink(bool host, uint64_t seed, bool hideHost) noexcept;

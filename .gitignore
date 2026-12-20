@@ -21,3 +21,5 @@ __pycache__/
 private/
 .vs/
 .vscode/
+vendor/DMM.zip
+vendor/CCE.zip

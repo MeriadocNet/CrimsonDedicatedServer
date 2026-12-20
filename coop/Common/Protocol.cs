@@ -18,8 +18,17 @@ public sealed record Pilot(bool InWorld, bool Paused, uint Scene, bool HasPositi
                     && Math.Abs(Yaw) <= MathF.PI + 0.001f : X == 0 && Y == 0 && Z == 0 && Yaw == 0)
         && (HasVitals ? MaxHp is > 0 and <= 1000000 && Hp >= 0 && Hp <= MaxHp : MaxHp == 0 && Hp == 0));
 }
+public enum ItemDestination { Backpack=1, PersonalStorage=2 }
+public sealed record PartyAction(Guid Request,int Character=0,int Target=0,int Item=0,int Quantity=0,ItemDestination Destination=ItemDestination.Backpack);
+public sealed record BossView(uint Scene,ulong Arena,ulong Instance,long Hp,long MaxHp,int Phase,
+    long ElapsedMs,long? RemainingMs,long PhaseElapsedMs,long? PhaseRemainingMs);
+public sealed record PartyView(bool Admin,bool InventoryAvailable,float TimeScale,Guid Request,string Result,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] BossView? Boss=null);
 public sealed record Member(int Id, string Name, Pilot Pilot,
-    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] int? PingMs = null);
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] int? PingMs = null,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] int CharacterChoice=0,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] byte? HeroRecord=null,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] byte ActiveHero=0);
 public sealed record ChatLine(long Id, string Name, string Text);
 public sealed record Marker(int Owner, string Name, uint Scene, float X, float Y, float Z, int SecondsLeft);
 public sealed record Snapshot(int Self, int Capacity, Member[] Members, ChatLine[] Lines,
@@ -28,7 +37,8 @@ public sealed record Snapshot(int Self, int Capacity, Member[] Members, ChatLine
                               [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] byte? PlayerLink = null,
                               [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool HideHost = false,
                               [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ulong? LinkEpoch = null,
-                              [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] int? SyncedGuests = null)
+                              [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] int? SyncedGuests = null,
+                              [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] PartyView? Party=null)
 {
     // The monitored host character is never counted as an authenticated remote player.
     [JsonIgnore]
@@ -64,11 +74,16 @@ internal enum Kind : byte
 }
 internal sealed record Challenge(int Version, string Nonce);
 internal sealed record Join(int Version, string Name, string Proof,
-    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] int ClientBuild = 0);
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] int ClientBuild = 0,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Ticket=null);
 internal sealed record Accepted(string Result, int Id);
 internal sealed record Pulse(Guid Token);
 internal sealed record Update(Pilot Pilot, string? Chat = null, bool Rally = false,
-    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ulong? LinkEpoch = null)
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ulong? LinkEpoch = null,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] PartyAction? Action=null,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] byte? HeroRecord=null,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool FocusActive=false,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] byte ActiveHero=0)
 {
     internal Kind Type => Chat != null ? Kind.Chat : Rally ? Kind.Rally :
                           Pilot.InWorld ? Kind.Position : Kind.Heartbeat;
@@ -78,7 +93,7 @@ internal sealed partial class Wire(Stream stream) : IDisposable
 {
     public void Dispose() => stream.Dispose();
     public const int Version = 2;
-    public const int MaxMembers = 8, MaxLines = 12, Header = 13, Limit = 24576;
+    public const int MaxMembers = 16, MaxLines = 12, Header = 13, Limit = 24576;
     // CD/2 ignored the header's timestamp. These two tags, on Join and the
     // first update only, are days apart as uptime values, even across wrap.
     // Require both before sending probes or any additional member fields.
@@ -135,15 +150,17 @@ internal sealed partial class Wire(Stream stream) : IDisposable
         internal T Decode<T>() where T:class =>
             JsonSerializer.Deserialize<T>(Body, Json) ?? throw new InvalidDataException();
     }
+    internal string Failure { get; private set; } = "payload";
     internal async Task<Frame> ReadFrame(CancellationToken token, params Kind[] allowed)
     {
         byte[] header = new byte[Header];
         await stream.ReadExactlyAsync(header, token).ConfigureAwait(false);
         var kind = (Kind)header[2];
         int length = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(3));
-        if (header[0] != 67 || header[1] != 68 || length is 0 or > Limit ||
-            !allowed.Contains(kind) || BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(5)) != incoming++)
-            throw new InvalidDataException();
+        Failure = header[0]!=67 || header[1]!=68 ? "header" : length is 0 or > Limit ? "length" :
+            !allowed.Contains(kind) ? "kind" : BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(5))!=incoming ? "sequence" : "payload";
+        if(Failure!="payload") throw new InvalidDataException();
+        incoming++;
         byte[] body = new byte[length];
         await stream.ReadExactlyAsync(body, token).ConfigureAwait(false);
         return new(kind, BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(9)), body);

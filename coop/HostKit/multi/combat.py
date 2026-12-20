@@ -70,6 +70,9 @@ def _players(code):
     code = _replace(code, "std::deque<proto::GameEvent> g_out;", _PLAYER_QUEUES)
     code = _replace(code, "else if (target == kPuppetPlayer && g_enabled) {\n            if (aggro_copy_dead())",
                     """else if (const unsigned guest = target_guest(target); guest && g_enabled) {
+            // Never forward a weapon hit from the local player or another party actor.
+            const uint32_t delta = attacker - kPuppetPlayer;
+            if (attacker == own || (delta <= 16u*16u && delta%16u == 0)) continue;
             // The upstream dead flag tracks only the primary copy. Other
             // recipients require an actual actor with that exact key.
             if (guest != 1 && !game::find_actor(target)) continue;

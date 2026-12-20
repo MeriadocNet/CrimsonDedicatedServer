@@ -9,9 +9,9 @@
 #include <utility>
 
 namespace cdmp::mesh {
-inline constexpr unsigned Seats = 8, Count = Seats + 1, None = 255;
+inline constexpr unsigned Seats = 16, Count = Seats + 1, None = 255;
 inline thread_local unsigned current_peer = None;
-inline constexpr uint16_t All = (1u << Count) - 1;
+inline constexpr uint32_t All = (1u << Count) - 1;
 inline constexpr size_t WorldBytes = 72;
 
 // WorldLink polls from its own worker. Keep at most one sample per direction
@@ -140,7 +140,7 @@ public:
     }
     unsigned slot() const { return me_; }
     void left(unsigned i) { if (i < Count) drop(i); }
-    void reconcile(unsigned me, uint16_t mask) {
+    void reconcile(unsigned me, uint32_t mask) {
         if (me >= Count || !(mask & 1) || !(mask & (1u << me))) { reset(); return; }
         if (me != me_) { reset(); me_ = me; }
         for (unsigned i=0; i<Count; ++i) {

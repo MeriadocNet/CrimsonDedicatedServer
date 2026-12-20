@@ -9,9 +9,18 @@ enum class JoinMode : uint8_t { Off, New, Continue };
 enum class Entry : uint8_t { Off, Ready, Waiting, Requested, Loading, ManualNew, ManualContinue, Failed, Playing };
 
 struct MenuSelection {
-    uintptr_t view{}, button{};
+    uintptr_t view{}, target{};
     bool operator==(const MenuSelection&) const = default;
 };
+
+// Continue uses the native load action. New is the independent blank-save flow.
+using ContinueAction = uint32_t* (*)(uintptr_t,uint32_t*);
+inline bool InvokeContinue(ContinueAction action,uintptr_t context) noexcept {
+    if (!action || !context) return false;
+    uint32_t result=UINT32_MAX;
+    auto returned=action(context,&result);
+    return returned==&result && result==0;
+}
 
 struct EntryFlow {
     static constexpr uint64_t StartupMs=20000, MenuMs=6000, StableMs=350;
@@ -54,7 +63,7 @@ struct EntryFlow {
     }
     bool observe(uint64_t now, MenuSelection current) {
         if (!waiting(now)) return false;
-        if (!current.view || !current.button) { resetFocus(); return false; }
+        if (!current.view || !current.target) { resetFocus(); return false; }
         menu(now);
         if (stable != current) { stable=current; observed=now; return false; }
         return now - observed >= StableMs;
@@ -70,7 +79,7 @@ struct EntryFlow {
         phase = Entry::Requested;
         return true;
     }
-    // A click may have opened a prompt. Never infer loading or invite a
+    // A native request may have opened a prompt. Never infer loading or invite a
     // second selection from a time interval alone.
     void checkRequested(uint64_t now, MenuSelection current) {
         if (phase == Entry::Requested && returned && now >= deadline && current == selected) manual();

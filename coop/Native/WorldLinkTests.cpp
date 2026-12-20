@@ -186,10 +186,10 @@ struct Mail {
     uint64_t generation{1};
     Frame toHost{}, toGuest{};
 };
-std::array<Mail,8> mail;
+std::array<Mail,16> mail;
 unsigned visitor;
 int ExchangeFrames(unsigned peer,uint64_t* generation,const void* tx,void* rx,unsigned size) {
-    CHECK(size==sizeof(Frame) && peer<=8 && visitor<=8 && (peer==0)!=(visitor==0));
+    CHECK(size==sizeof(Frame) && peer<=16 && visitor<=16 && (peer==0)!=(visitor==0));
     auto& box=mail[(peer ? peer : visitor)-1];
     if (box.generation!=*generation || !box.generation) {
         *generation=box.generation;
@@ -207,13 +207,13 @@ int ExchangeFrames(unsigned peer,uint64_t* generation,const void* tx,void* rx,un
 
 void EightLinks() {
     MultiLink host(true,1,true);
-    std::array<MultiLink,8> guests{{
+    std::array<MultiLink,16> guests{{
         {false,100,false},{false,200,false},{false,300,false},{false,400,false},
-        {false,500,false},{false,600,false},{false,700,false},{false,800,false}}};
-    std::array<WorldLinks,8> client{};
-    std::array<Sample,8> pilots{};
+        {false,500,false},{false,600,false},{false,700,false},{false,800,false},{false,900,false},{false,1000,false},{false,1100,false},{false,1200,false},{false,1300,false},{false,1400,false},{false,1500,false},{false,1600,false}}};
+    std::array<WorldLinks,16> client{};
+    std::array<Sample,16> pilots{};
     const auto local=Pair{}.a;
-    for (unsigned i=0; i<8; ++i) {
+    for (unsigned i=0; i<16; ++i) {
         pilots[i]=Pair{}.b;
         pilots[i].x=static_cast<float>(i);
     }
@@ -222,12 +222,12 @@ void EightLinks() {
     auto step=[&](unsigned skip=0) {
         visitor=0;
         CHECK(host.Step(ExchangeFrames,local,now,server) && server.multiple);
-        for (visitor=1; visitor<=8; ++visitor) if (skip!=visitor)
+        for (visitor=1; visitor<=16; ++visitor) if (skip!=visitor)
             CHECK(guests[visitor-1].Step(ExchangeFrames,pilots[visitor-1],now+1,client[visitor-1]));
         now+=50;
     };
     for (int i=0; i<8; ++i) step();
-    for (unsigned i=0; i<8; ++i) {
+    for (unsigned i=0; i<16; ++i) {
         const auto& seen=server.slots[i];
         const auto& seenHost=client[i].slots[0];
         CHECK(seen.status==6 && seen.peer.x==i && seen.ping>=0 && seen.confirmedUntil>now);
@@ -288,7 +288,7 @@ void InvalidInput() {
 
 int main() {
     EightLinks();
-    std::puts("PASS  8 independent hidden-host links, slot replacement, pause, scene, loss, resume, fallback");
+    std::puts("PASS  16 independent hidden-host links, slot replacement, pause, scene, loss, resume, fallback");
     HiddenHost();
     RoundTrip();
     Reload();

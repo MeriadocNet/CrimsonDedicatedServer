@@ -6,7 +6,7 @@
 # Fresh private source trees only. No game paths or running processes are used.
 [CmdletBinding()]
 param(
-    [ValidateSet('Host','Guest')][string]$Target = 'Host',
+    [ValidateSet('Host','Guest','Trace')][string]$Target = 'Host',
     [switch]$PrepareOnly
 )
 Set-StrictMode -Version Latest
@@ -139,6 +139,10 @@ if ($PrepareOnly -and (Test-Path -LiteralPath "$root/../runtime/python/python.ex
 }
 & $python -B $adapter $source
 if ($LASTEXITCODE -ne 0) { throw 'The dedicated room adapter did not match the pinned CDMP sources.' }
+if ($Target -eq 'Trace') {
+    & $python -B "$root/coop/Trace/prepare.py" $source
+    if ($LASTEXITCODE -ne 0) { throw 'Trace observer preparation failed' }
+}
 Write-Host "Modified CDMP $revision ($Target) at $source"
 if ($PrepareOnly) { return }
 
@@ -178,7 +182,17 @@ foreach ($item in 'LICENSE','CREDITS.md','PRIVACY.md','THIRD-PARTY-NOTICES.txt')
     $files[$item] = Join-Path $source $item
 }
 $files['manifest.sha256'] = Join-Path $stage 'manifest.sha256'
-$relative = "coop/${Target}Kit"
+if ($Target -eq 'Trace') {
+    $relative = '.work/ActionTrace4090'
+    $files.Remove('cdmp.asi')
+    $files['PartyTrace.asi']=$artifact
+    foreach ($extra in 'Enable.cmd','Disable.cmd','Trace.ps1','Readme.md','Analyze.cmd','analyze.py') {
+        $files[$extra]=Get-LocalEntry "coop/Trace/$extra"
+    }
+    [IO.File]::WriteAllText("$stage/manifest.sha256", "$hash  PartyTrace.asi`n$loaderHash  winmm.dll`n", [Text.Encoding]::ASCII)
+} else {
+    $relative = "coop/${Target}Kit"
+}
 if (!(Test-Path -LiteralPath "$root/$relative")) { [void](New-Item -ItemType Directory -Path "$root/$relative") }
 $kit = Get-LocalEntry $relative -Directory
 foreach ($item in $files.Keys) {

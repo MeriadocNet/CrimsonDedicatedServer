@@ -107,7 +107,22 @@ bool ActiveWindow(HWND window) {
         GetClassNameW(window,cls,64) && !wcscmp(cls,L"WindowsLauncherClassName");
 }
 
-// Same 4090 title panel and selectors as mod/null_title.inl. D3D12 already
+// Pinned 4090 Continue branch. Check both the title call site and the
+// native result-returning action before exposing it to the one-shot flow.
+Address ContinueTarget(Address base) noexcept {
+    constexpr Address call=0x12B066F, fn=0x7ACD60;
+    constexpr std::array<unsigned char,16> expected{
+        0x48,0x89,0x4c,0x24,0x08,0x55,0x53,0x56,0x57,0x41,0x56,0x48,0x8d,0x6c,0x24,0xc9};
+    std::array<unsigned char,16> actual{};
+    uint8_t opcode{};
+    int32_t relative{};
+    if (!Read(base,call,opcode) || opcode!=0xe8 || !Read(base,call+1,relative) ||
+        static_cast<int64_t>(call+5)+relative!=fn ||
+        !Read(base,fn,actual) || actual!=expected) return 0;
+    return base+fn;
+}
+
+// D3D12 already
 // pumps its own movie events, so no frame tick, synthetic key or input loop.
 MenuSelection Title(JoinMode mode) {
     const auto base=detail::ImageBase();
@@ -134,13 +149,19 @@ MenuSelection Title(JoinMode mode) {
             !Read(view,0,tag) || tag!=base+0x5CC6E98 ||
             !Read(tag,0x120,back) || back!=base+0x12AEB60 ||
             !Read(tag,0x398,back) || back!=base+0x12B0590 ||
-            !Read(view,0x218,size) || size!=5 || !Read(view,0x21c,reserved) || reserved<5 ||
-            !Read(view,0x210,clips) || !Read(view,0x29c,bits) || (bits!=0x5f && bits!=0x7f) ||
-            !Read(view,0x292,flag) || (mode==JoinMode::Continue && flag!=1)) return {};
+            !Read(view,0x29c,bits) || (bits!=0x5f && bits!=0x7f)) return {};
+        if (mode==JoinMode::Continue) {
+            const auto action=ContinueTarget(base);
+            if (!action || !Read(view,0x292,flag) || flag!=1) return {};
+            selected={view,action};
+            continue;
+        }
+        if (mode!=JoinMode::New || !Read(view,0x218,size) || size!=5 || !Read(view,0x21c,reserved) || reserved<5 ||
+            !Read(view,0x210,clips)) return {};
         for (unsigned n=0;n<5;++n)
             if (!Read(clips,n*8,clip) || !Read(clip,0,tag) || tag!=base+0x5C343A8) return {};
         Address button{},other{};
-        const unsigned offset=mode==JoinMode::New ? 0x1e8 : 0x1d8;
+        constexpr unsigned offset=0x1e8;
         if (!Read(view,offset,button) || !Read(button,0,tag)) return {};
         for (const unsigned candidate:{0x170u,0x1d0u,0x1d8u,0x1e0u,0x1e8u})
             if (offset!=candidate && (!Read(view,candidate,other) || button==other)) return {};
@@ -182,12 +203,22 @@ void CALLBACK SelectOnWindowThread(HWND window,UINT,UINT_PTR id,DWORD) noexcept 
         return;
     }
     CancelTimer();
+    const auto mode=flow.mode;
     lock.unlock();
-    // Commit the one-shot request before the game can process any nested UI.
-    using Click=void (*)(Address,Address,Address,bool);
-    reinterpret_cast<Click>(detail::ImageBase()+0x12B0590)(selection.view,0,selection.button,false);
+    bool accepted=false;
+    if (mode==JoinMode::Continue) {
+        // No button selector, input simulation, or title click dispatcher.
+        accepted=InvokeContinue(reinterpret_cast<ContinueAction>(selection.target),selection.view);
+    } else if (mode==JoinMode::New) {
+        using NewGame=void (*)(Address,Address,Address,bool);
+        reinterpret_cast<NewGame>(detail::ImageBase()+0x12B0590)(selection.view,0,selection.target,false);
+        accepted=true;
+    }
     lock.lock();
-    flow.returned=true;
+    if (flow.phase==Entry::Requested && flow.selected==selection) {
+        flow.returned=true;
+        if (!accepted) flow.manual();
+    }
 }
 }
 

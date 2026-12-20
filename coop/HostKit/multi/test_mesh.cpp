@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Deterministic nine-process simulation with the real client sessions and
+// Deterministic seventeen-process simulation with the real client sessions and
 // WorldLink v4 bridge. Does not touch a game, a live server or a real save.
 #include "mesh.h"
 #include "WorldLink.h"
@@ -17,7 +17,7 @@ mesh::Mailboxes* current{};
 int exchange(unsigned i,uint64_t* gen,const void* tx,void* rx,unsigned bytes) {
     return current->exchange(i,gen,tx,rx,bytes,clock_ms);
 }
-unsigned produced[9][9]{};
+unsigned produced[17][17]{};
 struct Sink {
     static inline unsigned id = mesh::None;
     static void select(unsigned me, unsigned i) { id = i; }
@@ -47,7 +47,7 @@ struct Node {
         },inbox) {
         sample={true,false,true,true,19,100.f+id,1,2,0,25,100};
     }
-    void tick(uint16_t members) {
+    void tick(uint32_t members) {
         current=&inbox;
         room.reconcile(me,members);
         room.tick(clock_ms,clock_ms);
@@ -62,8 +62,8 @@ struct Node {
         });
     }
 };
-std::array<std::unique_ptr<Node>,9> nodes;
-void run(unsigned ticks,uint16_t members) {
+std::array<std::unique_ptr<Node>,17> nodes;
+void run(unsigned ticks,uint32_t members) {
     while (ticks--) {
         for (auto& n : nodes) if(n) n->tick(members);
         while(!bus.empty()){
@@ -95,29 +95,29 @@ int main() {
     try {
         for (unsigned i=0;i<=5;++i) nodes[i]=std::make_unique<Node>(i);
         run(250,63); check(5);
-        for(unsigned count=6;count<=8;++count) {
+        for(unsigned count=6;count<=16;++count) {
             nodes[count]=std::make_unique<Node>(count);
             run(250,(1u<<(count+1))-1);
             check(count);
         }
         auto epoch=nodes[0]->report.slots[0].epoch;
-        auto old8=nodes[0]->report.slots[7].epoch;
-        nodes[8]->sample.paused=true;
-        run(20,511);
-        require(nodes[0]->report.slots[7].status==3 && nodes[0]->report.slots[0].status==6,"pause isolation");
-        nodes[8].reset();
-        run(60,255);
-        require(!nodes[0]->room.active(8) && nodes[0]->report.slots[7].status!=6,"stale eighth slot");
-        nodes[8]=std::make_unique<Node>(8);
-        run(250,511);
-        check(8);
-        require(nodes[0]->report.slots[0].epoch==epoch && nodes[0]->report.slots[7].epoch!=old8,
+        auto old16=nodes[0]->report.slots[15].epoch;
+        nodes[16]->sample.paused=true;
+        run(20,131071);
+        require(nodes[0]->report.slots[15].status==3 && nodes[0]->report.slots[0].status==6,"pause isolation");
+        nodes[16].reset();
+        run(60,65535);
+        require(!nodes[0]->room.active(16) && nodes[0]->report.slots[15].status!=6,"stale sixteenth slot");
+        nodes[16]=std::make_unique<Node>(16);
+        run(250,131071);
+        check(16);
+        require(nodes[0]->report.slots[0].epoch==epoch && nodes[0]->report.slots[15].epoch!=old16,
                 "wrong connection reset");
         require(!mesh::avatar(proto::EventKind::PlayerHit) && !mesh::avatar(proto::EventKind::TimeSync)
              && !mesh::avatar(proto::RelKind::EnemySpawn) && !mesh::avatar(proto::RelKind::Plugin),
                 "guest authority");
-        run(20,510);
-        for(auto& n:nodes) for(unsigned i=0;i<9;++i) require(!n->room.active(i),"host absent");
-        std::cout<<"OK 5/6/7/8 guests, 72 directions, hidden host, pause, slot reuse, host loss\n";
+        run(20,131070);
+        for(auto& n:nodes) for(unsigned i=0;i<17;++i) require(!n->room.active(i),"host absent");
+        std::cout<<"OK 5..16 guests, 272 directions, hidden host, pause, slot reuse, host loss\n";
     } catch(const std::exception& e){ std::cerr<<e.what()<<'\n';return 1; }
 }

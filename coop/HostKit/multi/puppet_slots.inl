@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Inserted in the existing unnamed namespace. Game threads default to zero.
-constexpr unsigned kPuppetSlots = 9;
+constexpr unsigned kPuppetSlots = 17;
 thread_local unsigned puppet_slot = 0;
 struct RestorePuppetSlot {
     const unsigned previous = puppet_slot;
@@ -18,7 +18,9 @@ constexpr auto puppet_key_table = [] {
     return std::array<PuppetKeys, kPuppetSlots + 1>{
         PuppetKeys{0x00}, PuppetKeys{0x10}, PuppetKeys{0x20}, PuppetKeys{0x30},
         PuppetKeys{0x40}, PuppetKeys{0x50}, PuppetKeys{0x60}, PuppetKeys{0x70},
-        PuppetKeys{0x80}, PuppetKeys{0x90}
+        PuppetKeys{0x80}, PuppetKeys{0x90}, PuppetKeys{0xa0}, PuppetKeys{0xb0},
+        PuppetKeys{0xc0}, PuppetKeys{0xd0}, PuppetKeys{0xe0}, PuppetKeys{0xf0},
+        PuppetKeys{0x100}, PuppetKeys{0x110}
     };
 }();
 const PuppetKeys& puppet_keys() noexcept { return puppet_key_table[puppet_slot]; }

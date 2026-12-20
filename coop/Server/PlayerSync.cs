@@ -14,11 +14,13 @@ namespace CrimsonCoop.Server;
 // explicit first pull and never committed as that player's encrypted revision.
 internal sealed record PlayerProof(string PublicKey,string Signature,string Operation,
     string? Expected,string? Digest,int Size,
-    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] int Starter=0);
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] int Starter=0,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Password=null);
 internal sealed record SaveStatus(string Result,string? Version=null,int Size=0,string? Room=null,
     [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] int? Mesh=null,
     [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] bool? Full=null,
-    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Starter=null);
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Starter=null,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Ticket=null);
 internal sealed record SavePart(int Offset,byte[] Data);
 
 internal static class StarterTemplate
@@ -71,7 +73,7 @@ internal sealed class PlayerSync(PlayerStore store,Pair pair,string? run,Func<bo
 {
     private const int Chunk = 12288, Limit = 64 * 1024 * 1024;
     // Permit one simultaneous transfer per guest slot, still bounded to
-    // eight encrypted profiles (64 MiB each) and the existing per-player lock.
+    // sixteen encrypted profiles (64 MiB each) and the existing per-player lock.
     private readonly SemaphoreSlim transfers = new(Wire.MaxMembers,Wire.MaxMembers);
     private readonly string? code = run == null ? null : RoomCode(pair,run);
 
@@ -119,7 +121,7 @@ internal sealed class PlayerSync(PlayerStore store,Pair pair,string? run,Func<bo
         { return null; }
     }
 
-    internal async Task Transfer(Wire wire,string nonce,CancellationTokenSource timeout)
+    internal async Task Transfer(Wire wire,string nonce,CancellationTokenSource timeout,Accounts? accounts=null,string name="")
     {
         var ct = timeout.Token;
         Task Reply(string result,string? version=null,int size=0,string? room=null,bool? full=null,string? starter=null) =>
@@ -136,6 +138,12 @@ internal sealed class PlayerSync(PlayerStore store,Pair pair,string? run,Func<bo
         if (!transfers.Wait(0)) { await Reply("busy"); return; }
         try
         {
+            if(accounts!=null)
+            {
+                var login=await accounts.Login(name,player,req.Password,req.Operation=="pull",ct);
+                if(login.Status is not ("registered" or "ok")) { await Reply(login.Status); return; }
+                await wire.Send(Kind.SaveStatus,new SaveStatus(login.Status=="registered"?"registered":"authenticated",Ticket:login.Ticket),ct);
+            }
             using var lease = store.Acquire(player);
             timeout.CancelAfter(TimeSpan.FromSeconds(120));
             var current = store.Current(player);

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from pathlib import Path
 import shutil
+import hashlib
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -29,6 +30,9 @@ def transform_link(net):
     bool player_pair() const { return multi() && local_slot_ && peer_slot_; }
     bool world_consumer() const { return !multi() || peer_slot_ == 0; }""")
     api = once(api, "class CoopLink {", "void host_world_tick(uint32_t now, bool in_world);\n\nclass CoopLink {")
+    api = once(api, "    uint32_t announced_generation_ = 0;", """    std::vector<uint8_t> peer_look_;
+    bool look_pending_=false;
+    uint32_t announced_generation_ = 0;""")
     header.write_text(api, "utf-8")
     path = net / "coop.cpp"
     code = path.read_text("utf-8")
@@ -73,7 +77,27 @@ def transform_link(net):
     code = once(code, "    enemy_set_linked(connected && g_ready);", "    if (world_consumer()) {\n    enemy_set_linked(connected && g_ready);")
     code = once(code, "    update_enemy_zone(connected && g_ready, local_pos, now_ms);",
                 "    update_enemy_zone(connected && g_ready, local_pos, now_ms);\n    }")
-    code = once(code, "    enemy_tick();", "    if (world_consumer()) {\n    enemy_tick();")
+    code = once(code, "    const auto work_from = std::chrono::steady_clock::now();",
+        """    const auto work_from = std::chrono::steady_clock::now();
+    auto zone_done = work_from, actors_done = work_from;
+""")
+    code = once(code, "    update_enemy_zone(connected && g_ready, local_pos, now_ms);",
+                "    update_enemy_zone(connected && g_ready, local_pos, now_ms); zone_done=std::chrono::steady_clock::now();")
+    code = once(code, "    loot_tick();", "    loot_tick(); actors_done=std::chrono::steady_clock::now();")
+    code = once(code, "    // The enemy work's share of a loop", """    if (world_consumer()) {
+            const auto end = std::chrono::steady_clock::now();
+            static uint32_t last_spike = 0;
+            if (now_ms-last_spike >= 2000 && end-work_from >= std::chrono::milliseconds(50)) {
+                last_spike=now_ms;
+                const auto ms=[](auto d){return std::chrono::duration_cast<std::chrono::milliseconds>(d).count();};
+                log::warn("Slow world update: zone={}ms actors={}ms messages={}ms",ms(zone_done-work_from),
+                          ms(actors_done-zone_done),ms(end-actors_done));
+            }
+        }
+        // The enemy work's share of a loop""")
+    code = once(code,"    enemy_tick();", "    if (world_consumer()) {\n    enemy_tick();")
+    code = once(code, "    while (session_.reliable_pending() < kMaxReliableBacklog) {",
+                "    for (unsigned sent=0; sent<16 && session_.reliable_pending()<kMaxReliableBacklog; ++sent) {")
     code = once(code, "    send_out();  // what came in meanwhile", "    }\n    send_out();  // what came in meanwhile")
     code = once(code, "    suppress_stop(/*restore=*/true);\n    enemy_reset_partner();",
                 """    if (world_consumer()) {
@@ -103,13 +127,92 @@ def transform_link(net):
     # still a player and must send their character, irrespective of role.
     code = once(code, "    } else if (last_remote_states_ && now_ms - last_remote_ms_ < 2000) {",
                 "    } else if ((!multi() || peer_slot_ != 0) && last_remote_states_ && now_ms - last_remote_ms_ < 2000) {")
+    # pin_wanted_ms_ is the last *position* sample time on player links.
+    # A chat/event packet must not keep a stale target alive.
+    code = once(code,"        last_remote_states_ = session_.stats().remote_states;", """        last_remote_states_ = session_.stats().remote_states;
+        if (player_pair()) pin_wanted_ms_ = now_ms;""")
+    code = once(code,"        last_remote_states_ = 0;", """        last_remote_states_ = 0;
+        pin_owner_ = pin_ms_ = pin_wanted_ms_ = 0;""")
+    code = once(code,"    if (!map_pin_ || !g_ready) return;", """    if (!map_pin_ || !g_ready) return;
+    if (player_pair()) {
+        // Native tracking supplies the edge bearing and range. Keep the
+        // near actor arrow anchored at the same position. Never require
+        // a loaded puppet or a spawn to track a distant player.
+        const auto& state=session_.remote_state();
+        const bool visible=connected && local_in_world_ && last_remote_states_ &&
+            now_ms-pin_wanted_ms_<kRemoteSilenceMs && !puppet_marks_hidden() &&
+            !peer_load_.peer_loading() && !sniffer_world_loading();
+        const auto owner=visible ? capture_own_player_key() : 0u;
+        auto valid=[](const proto::Vec3& p) {
+            return std::abs(p.x)<=100000 && std::abs(p.y)<=100000 && std::abs(p.z)<=100000 &&
+                   (p.x!=0 || p.y!=0 || p.z!=0);
+        };
+        const bool ready=owner && state && valid(state->pos);
+        if (pin_owner_ && (!ready || pin_owner_!=owner)) {
+            puppet_map_pin(pin_owner_,std::nullopt);
+            pin_owner_=0;
+        }
+        if (!ready) return;
+        auto target=state->pos;
+        auto squared=[](const proto::Vec3& a,const proto::Vec3& b) {
+            const float x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;
+            return x*x+y*y+z*z;
+        };
+        if (const auto actor=puppet_position(); actor && valid(*actor) &&
+            squared(*actor,target)<=4.f) target=*actor;
+        const auto age=now_ms-pin_ms_;
+        const auto delta=squared(pin_pos_,target);
+        // Keep removal + creation together. Bound UI churn for 15 peers.
+        if (pin_owner_ && age<10000 && (delta<0.25f || (delta<2500.f && age<500))) return;
+        if (!pin_owner_) log::info("Native party tracker enabled for slot {}",peer_slot_);
+        puppet_map_pin(owner,target,pin_owner_!=0);
+        pin_owner_=owner;
+        pin_pos_=target;
+        pin_ms_=now_ms;
+        return;
+    }""")
+    code = once(code, "namespace cdmp::net {", "namespace cdmp::net {\nstd::vector<uint8_t> party_current_look(uint32_t);")
+    code = once(code, "    last_spawn_.reset();", """    peer_look_.clear();
+    look_pending_=false;
+    last_spawn_.reset();""")
+    code = once(code, "                last_spawn_sent_ = info->generation;", """                last_spawn_sent_ = info->generation;
+                if (player_pair()) {
+                    auto look=party_current_look(info->player_key);
+                    if (!look.empty()) enqueue_capture({proto::EventKind::Relay,std::move(look)});
+                }""")
+    code = once(code, "        last_spawn_ = *info;", """        peer_look_.clear();
+        look_pending_=false;
+        last_spawn_ = *info;""")
+    code = once(code, "            remote_generation_ = remote_spawn_->generation;", """            remote_generation_ = remote_spawn_->generation;
+            look_pending_=!peer_look_.empty();""")
+    code = once(code, "    // Vanished copy (loading screen, area change): load it again.", """    if (look_pending_ && !loading && local_pos && !remote_spawn_ && puppet_spawned() &&
+        last_spawn_ && last_spawn_->generation==remote_generation_ && now_ms-spawned_at_ms_>=250 &&
+        puppet_position()) {
+        puppet_event(proto::GameEvent{proto::EventKind::Relay,peer_look_},0,delay_ms_);
+        look_pending_=false;
+    }
+    // Vanished copy (loading screen, area change): load it again.""")
+    code = once(code, "void CoopLink::deliver_ordered(proto::RelKind kind, std::vector<uint8_t> payload) {", """void CoopLink::deliver_ordered(proto::RelKind kind, std::vector<uint8_t> payload) {
+    if (player_pair() && kind==proto::RelKind::Relay && payload.size()>=2 &&
+        payload[0]==(2509u&255u) && payload[1]==(2509u>>8)) {
+        if(payload.size()!=281 || !last_spawn_ || last_spawn_->user.size()<39 || last_spawn_->user[35]!=1) return;
+        uint32_t source=0;
+        std::memcpy(&source,payload.data()+2,4);
+        if(source && source==last_spawn_->player_key && peer_look_!=payload) {
+            peer_look_=std::move(payload);
+            look_pending_=true;
+        }
+        return;
+    }""")
     path.write_text(code, "utf-8")
 
 
 def transform_main(mod):
     path = mod / "mod.cpp"
     code = path.read_text("utf-8")
+    code = once(code,"        s.rot = last_->rotation;", "        s.rot = last_->rotation;\n        net::party_pose(s.pos,s.rot);")
     code = once(code, "namespace cdmp {\nnamespace {", r'''#include "common/mesh.h"
+namespace cdmp::net { bool party_pose(proto::Vec3&,proto::Quat&); }
 namespace {
 bool dedicated_room() {
     wchar_t option[4]{};
@@ -146,8 +249,15 @@ void run_network(const Config& cfg, LocalSource& local) {""")
             options.mesh = true;
             options.max_guests = mesh::Seats;
             wchar_t seats[4]{};
-            if (host && GetEnvironmentVariableW(L"CRIMSON_SEATS", seats, 4) == 1 &&
-                seats[0] >= L'2' && seats[0] <= L'8') options.max_guests = uint8_t(seats[0] - L'0');
+            if (host) {
+                const auto size=GetEnvironmentVariableW(L"CRIMSON_SEATS",seats,4);
+                unsigned limit=0;
+                if (size==1 || size==2) for(unsigned i=0;i<size;++i) {
+                    if (seats[i]<L'0'||seats[i]>L'9') { limit=0; break; }
+                    limit=limit*10+seats[i]-L'0';
+                }
+                if (limit>=2 && limit<=mesh::Seats) options.max_guests=uint8_t(limit);
+            }
             if (rt->open(*relay_ep, code, host, options)) run_party(cfg, local, *rt, host);
             else log::error("Could not open the dedicated player transport");
             rt.reset();
@@ -155,6 +265,81 @@ void run_network(const Config& cfg, LocalSource& local) {""")
             return;
         }
         // Legacy single-partner room.''')
+    path.write_text(code, "utf-8")
+
+
+def exploration(net):
+    path = net / "troc_sniffer.cpp"
+    code = path.read_text("utf-8")
+    if hashlib.sha256(code.encode()).hexdigest() != "431a5c4d95951c3fd106f368dbb9c8f58328e71aa022412073b77cab79b7f0e0":
+        raise ValueError("Unrecognized CDMP 4090 session dispatch")
+    shutil.copyfile(HERE / "exploration.h", net / "exploration.h")
+    code = '#include "exploration.h"\n' + code
+    code = once(code, "uint8_t* g_ret_stub = nullptr;", "// Shared local dispatch return, declared above.")
+    code = once(code, "void on_post_packet(safetyhook::Context& ctx) {", """uint8_t* g_ret_stub = nullptr;
+exploration::Policy party_policy;
+exploration::ExitSave exit_save;
+std::atomic<uint32_t> exit_session{0};
+bool exit_save_enabled=false;
+std::atomic<bool> reported_mission{false};
+void on_post_packet(safetyhook::Context& ctx) {
+    // Internal logout is only three bytes. Let the original call continue
+    // without routing this short message through the normal 5-byte parser.
+    uint16_t size{};
+    if (exit_save_enabled && !t_posting &&
+        guarded_copy(&size,reinterpret_cast<const void*>(ctx.rsp+0x28),sizeof size) && size==3) {
+        std::array<uint8_t,3> head{};
+        const auto session=static_cast<uint32_t>(ctx.r8);
+        if (g_post_fn && !world_loading() &&
+            guarded_copy(head.data(),reinterpret_cast<const void*>(ctx.r9),head.size()) &&
+            exit_save.claim(session,head)) {
+            auto args=g_post_args[exit_save.opcode].load();
+            if (!args) args=g_post_args[off::kOpMoveActorReq].load();
+            if (!args) args=g_post_args[kOpGameLoadingStartReq].load();
+            auto packet=exit_save.request;
+            t_posting=true;
+            const bool ok=guarded_post(reinterpret_cast<void*>(ctx.rcx),session,packet.data(),
+                static_cast<uint16_t>(packet.size()),static_cast<uint8_t>(args),static_cast<uint16_t>(args>>8));
+            t_posting=false;
+            if (ok) log::info("Exit save: SaveAutoReq dispatched before logout, disk write unconfirmed");
+            else log::warn("Exit save: SaveAutoReq failed, continuing logout");
+        }
+        return;
+    }
+    if (party_policy.count && g_ret_stub && !t_posting) {
+        uint16_t request{};
+        if (guarded_copy(&request,reinterpret_cast<const void*>(ctx.r9),sizeof request) &&
+            party_policy.blocked[request] && ctx.rdx) {
+            // PostPacket has an int result out-parameter, unlike OnRecvPacket.
+            *reinterpret_cast<int*>(ctx.rdx) = 0;
+            ctx.rip = reinterpret_cast<uintptr_t>(g_ret_stub);
+            if (!reported_mission.exchange(true)) log::info("Exploration: first mission request suppressed");
+            return;
+        }
+    }""")
+    # A stationary player may never emit MoveActorReq. Use the real local
+    # loading session and arm only on a native completion acknowledgement.
+    code = once(code, "    if (op == kOpGameLoadingStartReq) {", """    if (op == kOpGameLoadingStartReq) {
+        exit_save.loading();
+        exit_session.store(static_cast<uint32_t>(ctx.r8));""")
+    code = once(code, "        g_loading_done_ms.store(GetTickCount64(), std::memory_order_release);",
+                """        g_loading_done_ms.store(GetTickCount64(), std::memory_order_release);
+        if (exit_save_enabled && exit_save.arm(exit_session.load()))
+            log::info("Exit save: local world armed");""")
+    code = once(code, "    QueryPerformanceFrequency(&g_qpc_freq);", r'''    wchar_t mode[4]{}, role[10]{}, steam[4]{};
+    if (GetEnvironmentVariableW(L"CRIMSON_MESH",mode,4)==1 &&
+        GetEnvironmentVariableW(L"CRIMSON_WORLD_ROLE",role,10)<10 &&
+        exploration::enabled(mode,role)) {
+        exit_save_enabled=g_injection_enabled && GetEnvironmentVariableW(L"CRIMSON_STEAM_MOD",steam,4)==1 &&
+            exploration::ExitSave::allowed(mode,role,steam,name_for(exit_save.opcode));
+        if (g_ret_stub && g_injection_enabled) {
+            for (const auto& [key,info] : g_trocs)
+                party_policy.add(static_cast<uint16_t>(key>>32),info.kind,info.name);
+        }
+        if (party_policy.count) log::info("Exploration: {} local quest/mission requests disabled",party_policy.count);
+        else log::error("Exploration: no validated local quest filter available");
+    }
+    QueryPerformanceFrequency(&g_qpc_freq);''')
     path.write_text(code, "utf-8")
 
 
@@ -168,6 +353,17 @@ def apply(root):
     puppets.apply(root)
     import combat
     combat.apply(root)
+    exploration(net)
+    # The upstream diagnostic queries every known actor on the networking thread
+    # every 30 s. Keep zone decisions, skip only the optional rejection report.
+    file = net / "enemy_relay.cpp"
+    src = file.read_text("utf-8")
+    src = once(src, "    zone_reject_log(z.radius, me, rules, now);", "    // Per-actor debug dump disabled.")
+    start = src.index("    // The guest (no relay of ours): the same 30 s report")
+    end = src.index("    load_waiting();", start)
+    if src[start:end].count("zone_reject_log(") != 1:
+        raise ValueError("Unexpected zone diagnostics")
+    file.write_text(src[:start] + src[end:], "utf-8")
     transform_main(mod)
     transform_link(net)
 

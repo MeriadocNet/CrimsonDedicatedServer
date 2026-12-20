@@ -70,7 +70,7 @@ def main(root):
         work = Path(temp)
         relative = Path("src/mod/net")
         original = {}
-        for name in ("remote_puppet.h", "remote_puppet.cpp", "local_capture.cpp", *combat._SHA):
+        for name in ("remote_puppet.h", "remote_puppet.cpp", "local_capture.cpp", "puppet_minimap.cpp", "menu_pause.cpp", *combat._SHA):
             original[name] = (root / relative / name).read_bytes()
         results = []
         for variant in ("lf", "crlf"):
@@ -92,6 +92,18 @@ def main(root):
                     raise AssertionError("Expected already-transformed sources to be rejected")
         assert results[0] == results[1]
         assert results[0]["local_capture.cpp"].count(b"puppet_is_copy_key(") == 4
+        capture = results[0]["local_capture.cpp"].decode()
+        generator=Path(__file__).with_name("prepare.py").read_text(encoding="utf-8")
+        start=generator.index("    if (player_pair() && kind==proto::RelKind::Relay")
+        (work/"look_test.inl").write_text(generator[start:generator.index('"""',start)],encoding="utf-8")
+        start=generator.index("    if (player_pair()) {\n        // Native tracking")
+        (work/"tracker_test.inl").write_text(generator[start:generator.index('"""',start)],encoding="utf-8")
+        start=capture.index("struct PartySwitch {")
+        shutil.copyfile(Path(__file__).with_name("party_model.inl"),work/"party_model.inl")
+        (work/"switch_test.inl").write_text(capture[start:capture.index("PartySwitch party_switch;",start)],encoding="utf-8")
+        start = capture.index("// 4090: taps")
+        snippet = capture[start:capture.index("\n    }",start)].replace("GetTickCount64()", "tick")
+        (work / "focus_test.inl").write_text(snippet,encoding="utf-8")
         code = results[0]["remote_puppet.cpp"].decode()
         for marker in ("safetyhook::create", "SafetyHookMid ", "SafetyHookInline "):
             assert code.count(marker) == original["remote_puppet.cpp"].count(marker.encode())
@@ -99,6 +111,7 @@ def main(root):
         (work / "routing_test.inl").write_bytes(_routing_fixture(results[0]["guest_hits.cpp"].decode()).encode())
         (work / "lf/src/common").mkdir()
         shutil.copyfile(Path(__file__).with_name("mesh.h"), work / "lf/src/common/mesh.h")
+        shutil.copyfile(Path(__file__).with_name("exploration.h"), work / "exploration.h")
         shutil.copyfile(Path(__file__).with_name("test_puppets.cpp"), work / "test.cpp")
         subprocess.run(["cl.exe", "/nologo", "/std:c++latest", "/permissive-", "/utf-8", "/EHsc",
                         "/I" + str(work / "lf/src"), "/I" + str(root / "src"), "test.cpp"],

@@ -22,7 +22,7 @@ struct Peer {
 struct Point { uint32_t scene; float x,y,z; };
 struct Frame {
     uint8_t version{},count{},marked{},reserved{};
-    std::array<Peer,8> peers{};
+    std::array<Peer,16> peers{};
 };
 #pragma pack(pop)
 static_assert(sizeof(Input)==36 && sizeof(Peer)==74 && sizeof(Point)==16 && offsetof(Frame,peers)==4);
@@ -34,7 +34,7 @@ class Overlay {
         float x{},y{},z{},phase{};
         ULONGLONG last{};
     };
-    std::array<Tile,9> tiles{};
+    std::array<Tile,17> tiles{};
     ULONG_PTR token{};
     void Paint(Tile&,const Camera&,const Sample&,const Peer&,int,int,int,int);
 public:

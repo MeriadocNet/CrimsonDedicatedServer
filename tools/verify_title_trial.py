@@ -30,7 +30,7 @@ def _trial_admission(net):
     if not (net.get("State") in ("waiting", "active", "lobby")
             and net.get("HostState") == "field_bound"
             and all(net.get(k) is True for k in ("HostReady", "HostRunning", "PlayerSaves", "HideHost", "OpenJoin"))
-            and type(limit) is int and 2 <= limit <= 8
+            and type(limit) is int and 2 <= limit <= 16
             and all(type(n) is int and 0 <= n <= limit for n in (online, synced))):
         return False, False
     # The same player may have both a TCP seat and a confirmed game link.

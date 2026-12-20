@@ -31,6 +31,7 @@ internal sealed class ClientAccess
         return Convert.FromHexString(value);
     }
 
+    internal static Task<string?>? Grant;
     internal static ClientAccess Pinned(string pin) => new(null,ParsePin(pin),null);
 
     internal static ClientAccess FirstUse(string normalizedAddress, string directory)
@@ -142,7 +143,7 @@ internal static class Session
             var challenge = (await wire.Receive<Challenge>(token, Kind.Challenge)).Value;
             token.ThrowIfCancellationRequested();
             var proof=access.Proof(hash,challenge,name,purpose,build);
-            await wire.Send(purpose, new Join(Wire.Version, name,proof, build), token,
+            await wire.Send(purpose, new Join(Wire.Version, name,proof, build, purpose==Kind.Join && ClientAccess.Grant is {} grant ? await grant.WaitAsync(token) : null), token,
                 purpose == Kind.Join ? Wire.PingHello : null);
             return wire;
         }

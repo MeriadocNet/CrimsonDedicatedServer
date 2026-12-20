@@ -18,7 +18,7 @@
 namespace {
 namespace net = cdmp::net;
 namespace relay = cdmp::net::relay;
-static_assert(relay::kSlots == 9 && relay::kVersionMesh == 3);
+static_assert(relay::kSlots == 17 && relay::kVersionMesh == 4);
 
 DWORD loopback_index() {
     MIB_IF_ROW2 row{};

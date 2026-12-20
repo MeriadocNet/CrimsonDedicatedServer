@@ -184,8 +184,8 @@ using Transport = net::RelayTransport;
 using Addr = net::PeerAddr;
 using Packet = std::array<uint8_t, 1200>;
 using Group = std::array<Transport, relay::kSlots>;
-static_assert(relay::kSlots == 9);
-static_assert(sizeof(Transport{}.present_mask()) == 2);
+static_assert(relay::kSlots == 17);
+static_assert(sizeof(Transport{}.present_mask()) == 4);
 
 template<class Predicate>
 void wait_for(std::span<Transport> peers, Predicate done, const char* label) {
@@ -203,13 +203,13 @@ void wait_for(std::span<Transport> peers, Predicate done, const char* label) {
     require(false, label);
 }
 
-void masks(std::span<Transport> peers, uint16_t expected) {
+void masks(std::span<Transport> peers, uint32_t expected) {
     wait_for(peers, [&] {
         return std::all_of(peers.begin(), peers.end(), [&](const auto& p) {
-            return p.ready() && p.present_mask() == expected && p.max_guests() == 8 &&
+            return p.ready() && p.present_mask() == expected && p.max_guests() == 16 &&
                    p.relay_version() == relay::kVersionMesh;
         });
-    }, "v3 membership / 9-bit mask");
+    }, "v4 membership / 17-bit mask");
 }
 
 void all_pairs(Group& peers, uint8_t round) {
@@ -222,15 +222,15 @@ void all_pairs(Group& peers, uint8_t round) {
         }
     }
     for (uint8_t dst = 0; dst < peers.size(); ++dst) {
-        uint16_t seen = 0;
+        uint32_t seen = 0;
         Packet data{};
         Addr from;
-        for (uint8_t i = 0; i < 8; ++i) {
+        for (uint8_t i = 0; i < 16; ++i) {
             require(peers[dst].recv(from, data, 800) == data.size(), "missing full-mesh unicast");
             const auto src = data[1];
             require(src < peers.size() && src != dst && !(seen & (1u << src)) &&
                     from == Addr::relay_slot(src) && data == Packet{round, src, dst}, "unicast isolation/source");
-            seen |= static_cast<uint16_t>(1u << src);
+            seen |= static_cast<uint32_t>(1u << src);
         }
         require(!peers[dst].recv(from, data, 0), "extra packet from unicast");
     }
@@ -265,7 +265,7 @@ void sustained(Group& peers, unsigned hz, unsigned seconds) {
                 if (seen[seq][src][dst]) ++duplicate;
                 else { ++received; seen[seq][src][dst] = true; }
             }
-            require(peer.ready() && peer.peer_present() && peer.present_mask() == 0x1ff &&
+            require(peer.ready() && peer.peer_present() && peer.present_mask() == 0x1ffff &&
                     peer.slot() == dst, "membership timeout under load");
         }
     };
@@ -295,7 +295,7 @@ void sustained(Group& peers, unsigned hz, unsigned seconds) {
         if (received < total) Sleep(1);
     }
     const auto elapsed = duration<double>(Clock::now() - start).count();
-    std::printf("LOAD  elapsed=%.3fs peers=9 pairs=72 hz=%u payload=%zu sent=%u received=%u "
+    std::printf("LOAD  elapsed=%.3fs peers=17 pairs=272 hz=%u payload=%zu sent=%u received=%u "
                 "lost=%u duplicates=%u max_observed_delay_ms=%u timeouts=0\n",
                 elapsed, hz, data.size(), sent, received, total - received, duplicate, longest_ms);
     require(sent == total && received == sent && !duplicate && elapsed <= seconds + 1.1,
@@ -312,14 +312,14 @@ void mesh(const wchar_t* exe, unsigned hz = 0) {
     server.ready();
     Transport::Options opt{};
     opt.mesh = true;
-    opt.max_guests = 8;
+    opt.max_guests = 16;
     Group peers;
     for (uint8_t i = 0; i < peers.size(); ++i) {
         require(peers[i].open(endpoint, code, i == 0, opt), "open private room");
-        masks(std::span(peers).first(i + 1), static_cast<uint16_t>((2u << i) - 1));
+        masks(std::span(peers).first(i + 1), static_cast<uint32_t>((2u << i) - 1));
         require(peers[i].slot() == i && peers[i].guests() == i, "unexpected slot/guest count");
     }
-    require(peers[0].guests() == 8 && peers[8].peer_present(), "slot eight counted");
+    require(peers[0].guests() == 16 && peers[16].peer_present(), "slot sixteen counted");
     if (hz) {
         sustained(peers, hz, hz == 150 ? 20 : 5);
         server.input.close();
@@ -329,9 +329,9 @@ void mesh(const wchar_t* exe, unsigned hz = 0) {
     Transport full;
     require(full.open(endpoint, code, false, opt), "open ninth guest");
     wait_for(std::span(&full, 1), [&] {return full.last_status() == relay::Status::RoomFull;}, "capacity denial");
-    require(!full.ready() && full.present_mask() == 0, "no ninth player");
+    require(!full.ready() && full.present_mask() == 0, "no seventeenth player");
     Packet data{1, 2, 3};
-    require(!peers[7].send(Addr::relay_slot(7), data) && !peers[7].send(Addr::relay_slot(9), data) &&
+    require(!peers[7].send(Addr::relay_slot(7), data) && !peers[7].send(Addr::relay_slot(17), data) &&
             !peers[7].send(Addr::relay_slot(relay::kAllGuests), data) && !peers[7].kick(1, 0),
             "self, invalid, guest broadcast and guest kick");
     all_pairs(peers, 1);
@@ -343,14 +343,14 @@ void mesh(const wchar_t* exe, unsigned hz = 0) {
                 "host broadcast address");
     }
     // Full slot turnover also resets the old transport's stop state and masks.
-    require(peers[0].kick(8, 0), "host kick");
-    wait_for(std::span(&peers[8], 1), [&] {return peers[8].stopped();}, "kick notice");
-    masks(std::span(peers).first(8), 0xff);
-    require(!peers[1].send(Addr::relay_slot(8), data), "departed destination");
-    require(peers[8].open(endpoint, code, false, opt) && !peers[8].ready() &&
-            !peers[8].stopped() && peers[8].slot() == relay::kNoSlot && peers[8].present_mask() == 0 &&
-            peers[8].take_slot_events().empty(), "reopen clears stale membership");
-    masks(peers, 0x1ff);
+    require(peers[0].kick(16, 0), "host kick");
+    wait_for(std::span(&peers[16], 1), [&] {return peers[16].stopped();}, "kick notice");
+    masks(std::span(peers).first(16), 0xffff);
+    require(!peers[1].send(Addr::relay_slot(16), data), "departed destination");
+    require(peers[16].open(endpoint, code, false, opt) && !peers[16].ready() &&
+            !peers[16].stopped() && peers[16].slot() == relay::kNoSlot && peers[16].present_mask() == 0 &&
+            peers[16].take_slot_events().empty(), "reopen clears stale membership");
+    masks(peers, 0x1ffff);
     all_pairs(peers, 2);
     peers[0].leave();
     const auto guests = std::span(peers).subspan(1);
@@ -359,12 +359,12 @@ void mesh(const wchar_t* exe, unsigned hz = 0) {
             return peer.ready() || peer.present_mask() || peer.peer_present();
         });
     }, "host departure closes room");
-    require(!peers[1].send(Addr::relay_slot(8), data), "offline host bars guest forwarding");
+    require(!peers[1].send(Addr::relay_slot(16), data), "offline host bars guest forwarding");
     require(peers[0].open(endpoint, code, true, opt), "host restart");
     masks(std::span(peers).first(1), 1);
     for (uint8_t i = 1; i < peers.size(); ++i) {
         require(peers[i].open(endpoint, code, false, opt), "guest after restart");
-        masks(std::span(peers).first(i + 1), static_cast<uint16_t>((2u << i) - 1));
+        masks(std::span(peers).first(i + 1), static_cast<uint32_t>((2u << i) - 1));
     }
     all_pairs(peers, 3);
     server.input.close();
@@ -438,7 +438,7 @@ void same_address(uint8_t version, bool sweep = false) {
     std::vector<relay::RelayCore::Out> out;
     const auto id = net::derive_room_secrets(net::generate_room_code()).room_id;
     const bool mesh = version == relay::kVersionMesh;
-    const uint8_t guests = mesh ? 8 : 1;
+    const uint8_t guests = mesh ? 16 : 1;
     constexpr uint32_t start = 0xfffff800u;
     auto join = [&](uint8_t port_index, uint32_t elapsed, relay::Status status, uint8_t slot) {
         const auto ep = net::Endpoint::loopback(static_cast<uint16_t>(22001 + port_index));
@@ -462,26 +462,26 @@ void same_address(uint8_t version, bool sweep = false) {
         require(replies == 1, "missing same-IP verdict");
     };
     for (uint8_t i = 0; i <= guests; ++i) join(i, 0, relay::Status::Ok, i);
-    join(9, 2999, relay::Status::RoomFull, relay::kNoSlot);
+    join(17, 2999, relay::Status::RoomFull, relay::kNoSlot);
     if (!mesh) {
-        join(9, 3000, relay::Status::Ok, 1); // Preserve legacy port rebinding.
+        join(17, 3000, relay::Status::Ok, 1); // Preserve legacy port rebinding.
         return;
     }
-    join(9, 3000, relay::Status::RoomFull, relay::kNoSlot);
-    // Keep everyone except seat eight alive. Neither a sweep nor an incoming
+    join(17, 3000, relay::Status::RoomFull, relay::kNoSlot);
+    // Keep everyone except seat sixteen alive. Neither a sweep nor an incoming
     // Join should make that slot available one millisecond before expiry.
     for (uint8_t i = 0; i < guests; ++i) join(i, 14999, relay::Status::Ok, i);
     out.clear();
     core.expire(start + 14999u, out);
     require(out.empty(), "premature slot expiry");
-    join(9, 14999, relay::Status::RoomFull, relay::kNoSlot);
+    join(17, 14999, relay::Status::RoomFull, relay::kNoSlot);
     if (sweep) {
         out.clear();
         core.expire(start + 15000u, out);
-        require(out.size() == 8, "seat eight expiry notifications");
+        require(out.size() == 16, "seat sixteen expiry notifications");
     }
-    join(9, 15000, relay::Status::Ok, 8);
-    join(8, 15001, relay::Status::RoomFull, relay::kNoSlot);
+    join(17, 15000, relay::Status::Ok, 16);
+    join(16, 15001, relay::Status::RoomFull, relay::kNoSlot);
 }
 
 void budgets() {
@@ -525,11 +525,11 @@ void budgets() {
     // A real seat with invalid proof uses the original bucket (one Join spent).
     consume(guest, packet(guest, 2, false), 1000, 799, 0);
     consume(guest, packet(guest, 2, false), 1125, 50, 0);
-    // The separate data budget replenishes 400 in 125 ms. Broadcast costs two.
+    // The separate data budget replenishes 800 in 125 ms. Broadcast costs two.
     consume(guest, packet(guest, 2), 1125, 2048, 1);
-    consume(guest, packet(guest, 2), 1250, 400, 1);
+    consume(guest, packet(guest, 2), 1250, 800, 1);
     consume(host, packet(host, relay::kAllGuests), 1250, 1024, 2);
-    consume(host, packet(host, relay::kAllGuests), 1375, 200, 2);
+    consume(host, packet(host, relay::kAllGuests), 1375, 400, 2);
     consume(second, packet(second, 1), 1375, 2048, 1);
 }
 } // namespace
@@ -558,10 +558,11 @@ int wmain(int argc, wchar_t** argv) {
         budgets();
         exercise(argv[1]);
         mesh(argv[1]);
-        std::puts("PASS  legacy, 9 encrypted endpoints, 3 x 72 unicasts, capacity, kick, restart, shutdown");
+        std::puts("PASS  legacy, 17 encrypted endpoints, 3 x 272 unicasts, capacity, kick, restart, shutdown");
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "FAIL  %s\n", e.what());
         return 1;
     }
 }
+

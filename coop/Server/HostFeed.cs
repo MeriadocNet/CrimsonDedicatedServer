@@ -78,7 +78,7 @@ internal sealed class HostFeed : IDisposable
         var guest = Decode(page.AsSpan(60,InputSize));
         if (actor is not { InWorld:true } || actor.Scene != original.Scene || guest == null) return source;
 
-        // CWM1 appends eight fixed slots to the legacy page. Never substitute
+        // CWM1 appends sixteen fixed slots to the legacy page. Never substitute
         // a lobby count or another guest's acknowledgement for a missing slot.
         var format = BitConverter.ToUInt32(page,96);
         if (format == 0)

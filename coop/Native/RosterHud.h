@@ -16,10 +16,10 @@ struct HudRow {
 
 struct HudState {
     uint8_t count{}, selfIndex{0xff}, world{}, flags{};
-    std::array<HudRow, 9> rows{};
+    std::array<HudRow, 17> rows{};
 };
 #pragma pack(pop)
-static_assert(sizeof(HudRow) == 66 && offsetof(HudState, rows) == 4 && sizeof(HudState) == 598);
+static_assert(sizeof(HudRow) == 66 && offsetof(HudState, rows) == 4 && sizeof(HudState) == 1126);
 
 // Construct and destroy on the overlay worker, within Overlay's GDI+ lifetime.
 class RosterHud final {

@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import threading
+import sys
 import time
 import uuid
 
@@ -163,11 +164,26 @@ class Listener:
             # One per-run key for the listener and UDP relay. Never put it
             # in a command line, environment variable, status file or log.
             try:
-                try:
-                    self.process.stdin.write(self.room_key)
-                finally:
-                    self.process.stdin.close()
+                stream = self.process.stdin
+                stream.write(self.room_key)
+                if sys.stdin and sys.stdin.isatty():
+                    stream.flush()
+                    def commands():
+                        try:
+                            for line in sys.stdin:
+                                if self.process.poll() is not None:
+                                    break
+                                stream.write(line.strip().encode("utf-8") + b"\n")
+                                stream.flush()
+                        except (OSError, ValueError):
+                            pass
+                        finally:
+                            stream.close()
+                    threading.Thread(target=commands,daemon=True).start()
+                else:
+                    stream.close()
             except OSError:
+                stream.close()
                 self.process.wait(timeout=10)
                 raise RuntimeError("The listener did not accept the room configuration.") from None
 

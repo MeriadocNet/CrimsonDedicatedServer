@@ -68,7 +68,7 @@ def build(base, source, load=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=HERE.parents[1] / ".work/cdmp-4090")
-    parser.add_argument("--load", action="store_true", help="Run sustained and peak nine-endpoint load tests")
+    parser.add_argument("--load", action="store_true", help="Run sustained and peak seventeen-endpoint load tests")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir=HERE, prefix="build-") as temporary:
         build(Path(temporary), args.source.resolve(strict=True), args.load)

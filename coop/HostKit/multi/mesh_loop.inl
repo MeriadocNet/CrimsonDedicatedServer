@@ -56,7 +56,7 @@ void run_party(const Config& cfg, LocalSource& local, net::RelayTransport& relay
     const uint32_t interval = 1000u / std::max(1u, static_cast<unsigned>(cfg.send_rate_hz));
     uint32_t sampled = 0, report = 0;
     unsigned previous = mesh::None;
-    uint16_t membership = 0;
+    uint32_t membership = 0;
     auto reconcile = [&] {
         const unsigned me = relay.slot();
         for (auto e : relay.take_slot_events()) if (!e.joined) room.left(e.slot);
@@ -68,11 +68,17 @@ void run_party(const Config& cfg, LocalSource& local, net::RelayTransport& relay
         membership = relay.present_mask();
         room.reconcile(me, membership);
     };
-    log::info("Dedicated player sessions enabled, host slot 0, up to eight guests");
+    log::info("Dedicated player sessions enabled, host slot 0, up to sixteen guests");
+    const bool supervised = !host && GetEnvironmentVariableW(L"CRIMSON_STEAM_MOD",nullptr,0);
+    uint32_t checked_at=0;
     while (!stop_requested()) {
+        if (supervised && now_ms()-checked_at >= 500) {
+            checked_at=now_ms();
+            if (GetEnvironmentVariableW(L"CRIMSON_LOBBY_CLOSED",nullptr,0)) break;
+        }
         relay.poll(now_ms());
         reconcile();
-        for (unsigned n=0; n<512; ++n) {
+        for (unsigned n=0; n<96; ++n) {
             net::PeerAddr from;
             auto bytes = relay.recv(from, buf, n ? 0 : 4);
             // recv may also have processed leave/join frames for the same slot.

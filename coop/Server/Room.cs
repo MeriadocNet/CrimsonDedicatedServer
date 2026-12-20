@@ -71,7 +71,7 @@ internal sealed record HostSample(string State, bool Ready, bool Running, Pilot?
 }
 
 internal sealed class Room(int capacity, Func<long>? monotonic = null, Func<HostSample>? readHost = null,
-                           bool hideHost = false)
+                           bool hideHost = false, IGameActions? gameActions=null)
 {
     private sealed class Player(int id, string name)
     {
@@ -80,6 +80,13 @@ internal sealed class Room(int capacity, Func<long>? monotonic = null, Func<Host
         public Pilot Pilot = Pilot.Idle;
         public long Last, LastChat = -1000, LastLine, Window;
         public int Rate;
+        public int Choice;
+        public byte? HeroRecord;
+        public byte ActiveHero;
+        public Guid Request;
+        public string Result="";
+        public long LastRequest=-500;
+        public readonly HashSet<Guid> Grants=[];
         public int? PingMs;
         public long MeasuredAt;
         public int? FreshPing(long now) => now - MeasuredAt < Wire.MaxPingMs ? PingMs : null;
@@ -104,7 +111,7 @@ internal sealed class Room(int capacity, Func<long>? monotonic = null, Func<Host
             return players.Count >= capacity || (readHost?.Invoke() ?? Host).SyncedGuests >= capacity;
     }
 
-    public Accepted Enter(string? name)
+    public Accepted Enter(string? name,bool authenticated=false)
     {
         if (name == null || !Wire.Name(name) || name is "主机角色" or "小队")
             return new("name",0);
@@ -113,7 +120,7 @@ internal sealed class Room(int capacity, Func<long>? monotonic = null, Func<Host
             bool InUse(string alias) => players.Values.Any(p => p.Name.Equals(alias,StringComparison.OrdinalIgnoreCase));
             // This is a display alias only. The save identity is never derived
             // from the server-assigned number or changed by a name collision.
-            if (name.Equals("User0",StringComparison.OrdinalIgnoreCase))
+            if (!authenticated && name.Equals("User0",StringComparison.OrdinalIgnoreCase))
             {
                 int n = 0;
                 do { name = FormattableString.Invariant($"User{n++}"); } while (InUse(name));
@@ -122,15 +129,78 @@ internal sealed class Room(int capacity, Func<long>? monotonic = null, Func<Host
             if (players.Count >= capacity) return new("full",0);
             int id = checked(++next);
             players.Add(id,new Player(id,name));
+            Presence(name,"joined");
             return new("ok",id);
         }
+    }
+
+    private void Presence(string name,string verb)
+    {
+        var (online,inside,_)=Counts();
+        int synced=Host.SyncedGuests;
+        Log.Info($"<{name}> {verb} the game.");
+        Log.Info($"Players={online}/{capacity} InWorld={inside} Synced={synced} Seats={(online>=capacity||synced>=capacity?"full":"available")}");
+    }
+
+    private readonly Encounters encounters=new(monotonic);
+    internal void Observe(Action<Encounters> observation)
+    {
+        lock(gate) observation(encounters);
+    }
+
+    internal bool Travel(int actor,Accounts accounts,float x,float z)
+    {
+        lock(gate)
+        {
+            if(!players.TryGetValue(actor,out var p)||!accounts.Permitted(p.Name,true)
+                || !(Math.Abs(x)<=100000 && Math.Abs(z)<=100000)
+                || p.Fresh(clock()) is not { InWorld:true,HasPosition:true } pilot || gameActions==null) return false;
+            if(!gameActions.ConfirmMapTravel(actor,pilot.Scene,x,z,out var ground)||!float.IsFinite(ground)) return false;
+            Log.Info($"<{p.Name}> confirmed map travel scene={pilot.Scene} position=({x},{ground},{z})");
+            return true;
+        }
+    }
+
+    private void RequestAction(Player sender,PartyAction a,Accounts accounts,long now)
+    {
+        if(a.Request==Guid.Empty || a.Request==sender.Request) return;
+        sender.Request=a.Request;
+        sender.Result="denied";
+        if(now-sender.LastRequest<500) { sender.Result="busy"; return; }
+        sender.LastRequest=now;
+        if(a.Character is >=1 and <=3 && a.Target==0 && a.Item==0 && a.Quantity==0)
+        {
+            sender.Choice=a.Character;
+            bool applied=gameActions?.SwitchCharacter(sender.Id,a.Character)==true;
+            sender.Result=applied?"switched":"choice";
+            Log.Info($"<{sender.Name}> character {sender.Result} id={a.Character}");
+            return;
+        }
+        if(a.Character!=0 || !accounts.Permitted(sender.Name,true) || a.Item<=0 ||
+            a.Destination is not (ItemDestination.Backpack or ItemDestination.PersonalStorage) ||
+            a.Quantity is <1 or >999 || !players.TryGetValue(a.Target,out var target) ||
+            !target.Fresh(now).InWorld || !accounts.Permitted(target.Name)) return;
+        var order=new Grant(a.Request,target.Id,a.Item,a.Quantity,a.Destination);
+        if(gameActions==null) sender.Result="unavailable";
+        else if(sender.Grants.Count>=4096 || !sender.Grants.Add(a.Request)) sender.Result="duplicate";
+        else
+        {
+            try
+            {
+                var receipt=gameActions.GiveItem(order);
+                sender.Result=receipt==order?"granted":receipt==null?"rejected":"unconfirmed";
+            }
+            catch(Exception) { sender.Result="unconfirmed"; }
+        }
+        Log.Info($"<{sender.Name}> item {sender.Result} target=<{target.Name}> destination={a.Destination} id={a.Item} quantity={a.Quantity} request={a.Request:N}");
     }
 
     public void Leave(int id)
     {
         lock(gate)
         {
-            players.Remove(id);
+            encounters.Remove(id);
+            if(players.Remove(id,out var removed)) Presence(removed.Name,"left");
             if (rally?.Owner == id) rally = null;
             if (players.Count == 0) { rally = null; lines.Clear(); score = 0; cooldown = 0; }
         }
@@ -180,9 +250,9 @@ internal sealed class Room(int capacity, Func<long>? monotonic = null, Func<Host
         }
     }
 
-    public Snapshot Apply(int id, Update input, bool includePing = false)
+    public Snapshot Apply(int id, Update input, bool includePing = false, Accounts? accounts=null)
     {
-        if (!input.Pilot.Valid() || input.Chat != null && (!Wire.Message(input.Chat) || input.Rally))
+        if (input.ActiveHero>2 || input.HeroRecord is >31 || !input.Pilot.Valid() || input.Chat != null && (!Wire.Message(input.Chat) || input.Rally))
             throw new InvalidDataException();
         lock(gate)
         {
@@ -192,21 +262,41 @@ internal sealed class Room(int capacity, Func<long>? monotonic = null, Func<Host
             if (++player.Rate > 80) throw new InvalidDataException();
             player.Last = now;
             player.Pilot = input.Pilot;
+            if(accounts!=null && input.Action is {} request) RequestAction(player,request,accounts,now);
             if (input.Chat is {} msg && now - player.LastChat >= 350)
             {
                 player.LastChat = now;
                 Say(player.Name,msg);
             }
             var host = readHost?.Invoke() ?? Host;
-            var point = Step(now,player,input.Rally,host);
+            // Actor metadata never authorizes actions or selects a remote load template.
+            var slot=includePing && HideHost && accounts!=null && player.Pilot.InWorld &&
+                input.LinkEpoch.HasValue && host.LinkFor(input.LinkEpoch)==6 ? input.HeroRecord : null;
+            encounters.Focus(id,player.Pilot.Scene,slot.HasValue && input.FocusActive && host.Ready &&
+                !player.Pilot.Paused && player.Pilot.HasPosition && (!player.Pilot.HasVitals || player.Pilot.Hp>0),now);
+            byte hero=slot.HasValue ? input.ActiveHero : (byte)0;
+            if(player.ActiveHero!=hero) {
+                player.ActiveHero=hero;
+                if(hero!=0) Log.Info($"<{player.Name}> observed character={(hero==1 ? "Kliff" : "Damiane")}");
+            }
+            if(player.HeroRecord!=slot)
+            {
+                player.HeroRecord=slot;
+                if(slot!=null) Log.Info($"<{player.Name}> controlled character record={slot}");
+            }
+            var point = accounts==null ? Step(now,player,input.Rally,host) : null;
             var chat = lines.Where(l => l.Id > player.LastLine).ToArray();
             player.LastLine = nextLine;
             bool multi = includePing && input.LinkEpoch.HasValue && host.Guests != null;
             return new(id,capacity,players.Values.Select(q => new Member(q.Id,q.Name,q.Fresh(now),
-                includePing ? q.FreshPing(now) : null)).ToArray(),
+                includePing ? q.FreshPing(now) : null,q.Choice,q.Fresh(now).InWorld ? q.HeroRecord : null,
+                q.Fresh(now).InWorld ? q.ActiveHero : (byte)0)).ToArray(),
                 chat,point,score,host.Ready,HideHost ? null : host.Actor,host.State,
                 includePing ? host.LinkFor(input.LinkEpoch) : null,includePing && HideHost,
-                multi ? input.LinkEpoch : null,multi ? host.SyncedGuests : null);
+                multi ? input.LinkEpoch : null,multi ? host.SyncedGuests : null,
+                accounts==null ? null : new PartyView(accounts.Permitted(player.Name,true),gameActions!=null,
+                    encounters.HasFocus(now) ? encounters.TimeScale(player.Pilot,players.ToDictionary(k=>k.Key,k=>k.Value.Fresh(now)),now) : 1f,
+                    player.Request,player.Result,player.Pilot.InWorld ? encounters.Snapshot(id,player.Pilot.Scene) : null));
         }
     }
 

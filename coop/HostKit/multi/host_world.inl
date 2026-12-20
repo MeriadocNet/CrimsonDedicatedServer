@@ -131,7 +131,8 @@ void host_world_tick(uint32_t now, bool in_world) {
         if (!r.session) continue;
         for (auto& ev : hits) r.session->send_event(std::move(ev), now);
         if (r.refresh) { r.session->disconnect(now); hub.detach(i); continue; }
-        while (!r.queue.empty() && r.session->reliable_pending() < kMaxReliableBacklog) {
+        // Bound each guest's burst without discarding or reordering events.
+        for (unsigned sent=0; sent<16 && !r.queue.empty() && r.session->reliable_pending()<kMaxReliableBacklog; ++sent) {
             const auto& item = *r.queue.front();
             if (!r.session->send_reliable(item.kind, item.bytes, now)) break;
             r.pending -= item.bytes.size();

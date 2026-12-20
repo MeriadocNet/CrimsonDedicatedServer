@@ -18,20 +18,20 @@ _EXPECTED = {
 
 def _header(s):
     s = s.replace("Two frame versions", "Legacy frame versions")
-    s = s.replace("kMaxGuests = 3;", """kMaxGuests = 8;
+    s = s.replace("kMaxGuests = 3;", """kMaxGuests = 16;
 inline constexpr uint8_t kLegacyGuests = 3;
-// Private v3 is selected explicitly. Each endpoint answers a challenge
+// Private v4 is selected explicitly. Each endpoint answers a challenge
 // before claiming a slot. Only confirmed endpoints may send or receive.
-inline constexpr uint8_t kVersionMesh = 3;
-inline constexpr uint16_t kGuestMask = 0x1fe;""")
-    s = s.replace("Forward = 0x83,", "Forward = 0x83,\n    Challenge = 0x84, // v3: echo this u64 in the next padded Join")
-    s = s.replace("uint8_t mask", "uint16_t mask").replace("mask() & 0xFE", "mask() & kGuestMask")
+inline constexpr uint8_t kVersionMesh = 4;
+inline constexpr uint32_t kGuestMask = 0x1fffe;""")
+    s = s.replace("Forward = 0x83,", "Forward = 0x83,\n    Challenge = 0x84, // v4: echo this u64 in the next padded Join")
+    s = s.replace("uint8_t mask", "uint32_t mask").replace("mask() & 0xFE", "mask() & kGuestMask")
     s = s.replace("size_t kMaxWaiters = 4;", "size_t kMaxWaiters = kMaxGuests;")
-    s = s.replace("    struct Room {", """    // Each occupied v3 sender has eight independent peer streams.
+    s = s.replace("    struct Room {", """    // Each occupied v4 sender has sixteen independent peer streams.
     // Count egress copies and retain credit across seat reuse. The per-room
-    // ceiling is nine times this rate, even for host broadcasts.
+    // ceiling is seventeen times this rate, even for host broadcasts.
     struct MeshBudget {
-        static constexpr uint64_t rate = 3200;
+        static constexpr uint64_t rate = 6400;
         static constexpr uint64_t burst = 2048 * 1000; // milli-packets
         uint64_t credit = burst;
         uint32_t last_ms = 0;
@@ -53,8 +53,8 @@ inline constexpr uint16_t kGuestMask = 0x1fe;""")
 def _core(s):
     s = s.replace("bytes[3] != kVersionRooms)", "bytes[3] != kVersionRooms && bytes[3] != kVersionMesh)")
     s = s.replace("uint8_t RelayCore::Room::mask() const {\n    uint8_t m",
-                  "uint16_t RelayCore::Room::mask() const {\n    uint16_t m")
-    s = s.replace("m |= static_cast<uint8_t>", "m |= static_cast<uint16_t>")
+                  "uint32_t RelayCore::Room::mask() const {\n    uint32_t m")
+    s = s.replace("m |= static_cast<uint8_t>", "m |= static_cast<uint32_t>")
     s = s.replace("    if (!allow(from, now_ms)) {", """    // The original 400/s bucket still covers all legacy, control, unknown
     // and unverified senders. A mesh DATA packet needs a live, verified
     // source and host plus an endpoint-bound proof before using a seat budget.
@@ -90,7 +90,7 @@ def _core(s):
         }
     }
     if (!allow(from, now_ms)) {""")
-    s = s.replace("    switch (frame->type) {", """    // A legacy frame cannot change membership or route inside a v3 room.
+    s = s.replace("    switch (frame->type) {", """    // A legacy frame cannot change membership or route inside a v4 room.
     if (room != rooms_.end() &&
         (room->second.slots[kHostSlot].version == kVersionMesh) != mesh) {
         ++stats_.dropped;
@@ -119,19 +119,20 @@ def _core(s):
             }
             join(from, frame->room""")
     s = s.replace("if (frame->version == kVersionRooms)", "if (frame->version != kVersion)")
-    s = s.replace("uint8_t body[13];", "uint8_t body[14]{};")
+    s = s.replace("uint8_t body[13];", "uint8_t body[15]{};")
     s = s.replace("body[2] = room ? room->mask() : 0;", "body[2] = room ? static_cast<uint8_t>(room->mask()) : 0;")
     s = s.replace("    // Older clients read", """    if (version == kVersionMesh) {
         body[13] = room ? static_cast<uint8_t>(room->mask() >> 8) : 0;
+        body[14] = room ? static_cast<uint8_t>(room->mask() >> 16) : 0;
         return encode(Type::JoinAck, id, body, kVersionMesh);
     }
     // Older clients read""")
-    s = s.replace("const uint8_t bit = static_cast<uint8_t>", "const uint16_t bit = static_cast<uint16_t>")
+    s = s.replace("const uint8_t bit = static_cast<uint8_t>", "const uint32_t bit = static_cast<uint32_t>")
     s = s.replace("const uint8_t mask = present ? (room.mask() | bit) : (room.mask() & ~bit);",
-                  "const uint16_t mask = static_cast<uint16_t>(present ? (room.mask() | bit) : (room.mask() & ~bit));")
+                  "const uint32_t mask = static_cast<uint32_t>(present ? (room.mask() | bit) : (room.mask() & ~bit));")
     s = s.replace("if (s.version == kVersionRooms) {\n            const uint8_t body[3]", """if (s.version == kVersionMesh) {
-            const uint8_t body[4] = {static_cast<uint8_t>(slot), static_cast<uint8_t>(present),
-                                     static_cast<uint8_t>(mask), static_cast<uint8_t>(mask >> 8)};
+            const uint8_t body[5] = {static_cast<uint8_t>(slot), static_cast<uint8_t>(present),
+                                     static_cast<uint8_t>(mask), static_cast<uint8_t>(mask >> 8), static_cast<uint8_t>(mask >> 16)};
             out.push_back({s.ep, encode(Type::Peer, room.id, body, kVersionMesh)});
         } else if (s.version == kVersionRooms) {
             const uint8_t body[3]""")
@@ -149,7 +150,7 @@ def _core(s):
     s = s.replace("const bool rebind = h.used", "const bool rebind = req.version != kVersionMesh && h.used")
     s = s.replace("if (h.used && now_ms - h.last_ms < kSlotTimeoutMs && !rebind)",
                   "if (h.used && (req.version == kVersionMesh || (now_ms - h.last_ms < kSlotTimeoutMs && !rebind)))")
-    # A shared public IPv4 does not identify the incumbent v3 guest. Reserve
+    # A shared public IPv4 does not identify the incumbent v4 guest. Reserve
     # every live seat until a leave, kick, or the full 15-second timeout.
     s = s.replace("(s.ep.ip == from.ip && now_ms - s.last_ms >= kRebindMs)",
                   "(req.version != kVersionMesh && s.ep.ip == from.ip && now_ms - s.last_ms >= kRebindMs)")
@@ -188,9 +189,9 @@ def _core(s):
 
 def _transport_header(s):
     s = s.replace("        uint8_t version = 0;", """        uint8_t version = 0;
-        bool mesh = false;  // private v3, one host and 1..8 guests, no downgrade""")
-    s = s.replace("uint8_t present_mask()", "uint16_t present_mask()")
-    s = s.replace("uint8_t mask", "uint16_t mask")
+        bool mesh = false;  // private v4, one host and 1..16 guests, no downgrade""")
+    s = s.replace("uint8_t present_mask()", "uint32_t present_mask()")
+    s = s.replace("uint8_t mask", "uint32_t mask")
     return s
 
 
@@ -240,9 +241,9 @@ def _transport(s):
         return sock_.send_to(relay_, relay::encode(relay::Type::Data, secrets_.room_id, scratch_, version_));
     }
     const bool v2 = version_ == relay::kVersionRooms;""")
-    s = s.replace("set_mask(uint8_t mask)", "set_mask(uint16_t mask)")
-    s = s.replace("    mask &= (1u << relay::kSlots) - 1;", "    mask &= opt_.mesh ? 0x1ffu : 0x0fu;")
-    s = s.replace("const uint8_t changed", "const uint16_t changed")
+    s = s.replace("set_mask(uint8_t mask)", "set_mask(uint32_t mask)")
+    s = s.replace("    mask &= (1u << relay::kSlots) - 1;", "    mask &= opt_.mesh ? 0x1ffffu : 0x0fu;")
+    s = s.replace("const uint8_t changed", "const uint32_t changed")
     s = s.replace("        if (host_ && i != relay::kHostSlot)", """        if (opt_.mesh) {
             open_[i].init(secrets_, i == relay::kHostSlot ? RoomCipher::Direction::GuestToHost
                                                            : RoomCipher::Direction::HostToGuest);
@@ -261,9 +262,9 @@ def _transport(s):
     last_heard_ms_ = now_ms_;""")
     s = s.replace("const bool v2 = frame->version == relay::kVersionRooms;", "const bool v2 = frame->version != relay::kVersion;")
     s = s.replace("            version_ = relay::kVersionRooms;", """            if (opt_.mesh) {
-                if (frame->body.size() != 14 || frame->body[13] > 1 ||
+                if (frame->body.size() != 15 || frame->body[14] > 1 ||
                     !token_ || a->token != token_ || stopped_) return false;
-                a->mask |= static_cast<uint16_t>(frame->body[13] << 8);
+                a->mask |= static_cast<uint32_t>((frame->body[13] << 8) | (frame->body[14] << 16));
                 if (a->status == relay::Status::Ok &&
                     (a->slot >= relay::kSlots || (a->slot == 0) != host_ ||
                      a->max_guests < 1 || a->max_guests > relay::kMaxGuests ||
@@ -272,9 +273,9 @@ def _transport(s):
             }
             version_ = frame->version;""")
     s = s.replace("            if (auto p = relay::parse_peer_v2(frame->body))", """            if (opt_.mesh) {
-                if (frame->body.size() != 4 || frame->body[3] > 1 || frame->body[0] >= relay::kSlots)
+                if (frame->body.size() != 5 || frame->body[4] > 1 || frame->body[0] >= relay::kSlots)
                     return false;
-                const auto mask = static_cast<uint16_t>(frame->body[2] | (frame->body[3] << 8));
+                const auto mask = static_cast<uint32_t>(frame->body[2] | (frame->body[3] << 8) | (frame->body[4] << 16));
                 if (!(mask & 1u) || !(mask & (1u << slot_))) {
                     set_mask(0);
                     slot_ = relay::kNoSlot;

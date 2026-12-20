@@ -2,9 +2,13 @@
 
 [中文](#中文) · [English](#english) · [Download / 下载](https://github.com/MeriadocNet/CrimsonDedicatedServer/releases) · [CrimsonMultiPlayer](https://github.com/MeriadocNet/CrimsonMultiPlayer)
 
+**[v0.2.0-4090 更新与迁移说明 / Release and migration notes](CHANGELOG.md)**
+
 ## 中文
 
 《红色沙漠》Windows x64 **1.0.0.4090** 非官方实验性联机主机。需要本机完整正版游戏、有效许可、已登录的 Steam 桌面会话及首次联网。SteamCMD 单独运行不能代替 SteamAPI。发行包不含游戏、账号、密钥或任何存档。
+
+升级前请同时更新客户端，保留现有证书和玩家数据。管理员命令见[更新说明](CHANGELOG.md)。
 
 ### 启动与默认存档
 
@@ -17,8 +21,8 @@
 ### 已实现和限制
 
 - Null 后端、CPU 计时、私有桌面读档、地形碰撞缓存、分阶段彩色日志、世界监控及离线导入导出。
-- 2 至 8 个访客席位，隐藏主机单独占位。大厅、玩家状态与位置转发、延迟、断线处理、按玩家保存和回传角色进度。
-- 主机保存世界，访客各自加载角色。任务、物理和所有 NPC 的完全一致性尚未验证。8 人为配置上限，未完成满员长时验证。显卡、Steam 认证和游戏更新会影响兼容性。
+- 2 至 16 个访客席位，隐藏主机单独占位。大厅、玩家状态与位置转发、延迟、断线处理、按玩家保存和回传角色进度。
+- 主机保存世界，访客各自加载角色。任务、物理和所有 NPC 的完全一致性尚未验证。16 人为配置上限，未完成满员长时验证。显卡、Steam 认证和游戏更新会影响兼容性。
 
 ### 编译环境
 
@@ -38,7 +42,7 @@ Unofficial experimental Windows x64 host for **Crimson Desert 1.0.0.4090**. Prov
 
 ### Features and limits
 
-Null rendering, CPU timing, private desktop loading, collision cache, colored startup stages, world monitoring and offline transfer. The host maintains the world and stores separate player progress. Lobby, position/state forwarding, latency and disconnect handling support up to eight guest seats plus the hidden host. Guests load their own characters. Full quest, physics and NPC parity and sustained eight-player operation remain unverified. Game updates and Steam authentication may affect startup.
+Null rendering, CPU timing, private desktop loading, collision cache, colored startup stages, world monitoring and offline transfer. The host maintains the world and stores separate player progress. Lobby, position/state forwarding, latency and disconnect handling support up to 16 guest seats plus the hidden host. Guests load their own characters. Full quest, physics and NPC parity and sustained 16-player operation remain unverified. Game updates and Steam authentication may affect startup.
 
 ### Build
 

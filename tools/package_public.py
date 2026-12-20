@@ -187,7 +187,7 @@ def build(target, *, verified_null=False):
         add("ServerData/ModClient/Ultimate-ASI-Loader-LICENSE.txt", "coop/HostKit/Loader-LICENSE.txt")
         add("coop/HostKit/build.ps1", "Source/coop/HostKit/build.ps1")
         for name in ("prepare.py", "combat.py", "relay8.py", "puppets.py", "mesh.h", "mesh_loop.inl",
-                     "host_world.inl", "puppet_disconnect.inl", "puppet_slots.inl", "test_mesh.cpp",
+                     "exploration.h", "party_model.inl", "host_world.inl", "puppet_disconnect.inl", "puppet_slots.inl", "test_mesh.cpp",
                      "test_puppets.cpp", "test_puppets.py", "CMakeLists.txt"):
             add("coop/HostKit/multi/" + name, "Source/coop/HostKit/multi/" + name)
         add("vendor/CDMP-0.5.115-source.zip", "Source/CDMP-0.5.115-source.zip")

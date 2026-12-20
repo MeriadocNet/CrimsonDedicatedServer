@@ -118,7 +118,7 @@ def save_status():
     native = loaded and net.get("NativeGuestJoinSupported") is True
     actor_count = net.get("NativeRemoteActors")
     limit, confirmed = net.get("Capacity"), net.get("SyncedGuests")
-    capacity = limit if fresh and type(limit) is int and 2 <= limit <= 8 else None
+    capacity = limit if fresh and type(limit) is int and 2 <= limit <= 16 else None
     bind, port = net.get("BindAddress"), net.get("Port")
     try:
         address = ipaddress.IPv4Address(bind) if fresh and isinstance(bind, str) else None
@@ -153,7 +153,7 @@ def save_status():
         "world_access": net.get("WorldAccess", "unavailable") if fresh else "offline",
         "native_guest_join_supported": native,
         "native_remote_actors": (actor_count if native and type(actor_count) is int
-                                 and 0 <= actor_count <= 8 else None),
+                                 and 0 <= actor_count <= 16 else None),
     }
 
 
@@ -1134,8 +1134,8 @@ def _launch_game(mode, seconds, renderer, coop, null_idle, owner, *, project_cli
             if getattr(coop, "hide_host", False) is True:
                 env["CRIMSON_HIDE_HOST"] = "1"
                 info = getattr(coop, "last", None)
-                seats = info.get("Capacity", 8) if isinstance(info, dict) else 8
-                if type(seats) is not int or not 2 <= seats <= 8:
+                seats = info.get("Capacity", 16) if isinstance(info, dict) else 16
+                if type(seats) is not int or not 2 <= seats <= 16:
                     raise RuntimeError("Invalid dedicated player limit.")
                 env.update(CRIMSON_MESH="3", CRIMSON_SEATS=str(seats))
                 host_log.info(f"Dedicated room for {seats} players. Hidden host has a separate slot.")

@@ -103,6 +103,10 @@ void CheckDispatch() {
 int main() {
     Flow(JoinMode::New);
     Flow(JoinMode::Continue);
+    CHECK(InvokeContinue([](uintptr_t ctx,uint32_t* rc){*rc=ctx==42 ? 0 : 1; return rc;},42));
+    CHECK(!InvokeContinue([](uintptr_t,uint32_t* rc){*rc=5;return rc;},42));
+    CHECK(!InvokeContinue([](uintptr_t,uint32_t* rc){return rc;},42));
+    CHECK(!InvokeContinue(nullptr,42));
     CheckDispatch();
     std::puts("Title join one-shot, timeout, manual entry and UI dispatch passed");
 }

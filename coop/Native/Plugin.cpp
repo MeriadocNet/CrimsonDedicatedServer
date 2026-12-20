@@ -86,9 +86,9 @@ struct HostPage {
     Input actor,guest;
     // Preserve the first 96 bytes for the original two-player transport.
     uint32_t format, reserved;
-    std::array<GuestState,8> slots;
+    std::array<GuestState,16> slots;
 };
-static_assert(sizeof(GuestState)==56 && sizeof(HostPage)==552 &&
+static_assert(sizeof(GuestState)==56 && sizeof(HostPage)==1000 &&
               offsetof(HostPage,actor)==24 && offsetof(HostPage,slots)==104);
 
 void PublishHost() {
@@ -148,7 +148,30 @@ bool Sync(HANDLE pipe,const Input& data,Frame& result,Point& target,HudState& hu
     auto links=ReadWorldLinks();
     const auto& link=links.slots[0];
     std::array<Input,2> request{data,Pack(link.peer,true,static_cast<uint32_t>(link.ping))};
-    if (links.multiple) request[0].version=4;
+    if (links.multiple) {
+        request[0].version=4;
+        if((data.flags&1) && link.status==6) {
+            using HeroRecord=unsigned(*)();
+            if(const auto guest=GetModuleHandleW(L"cdmp.asi")) {
+                using PartyPosition=bool(*)(float*);
+                PartyPosition readPosition=nullptr;
+                *(FARPROC*)&readPosition=GetProcAddress(guest,"cdmp_party_position");
+                float xyz[3]{};
+                if(readPosition && readPosition(xyz)) {
+                    request[0].x=xyz[0]; request[0].y=xyz[1]; request[0].z=xyz[2];
+                }
+                HeroRecord readHero=nullptr;
+                *(FARPROC*)&readHero=GetProcAddress(guest,"cdmp_party_hero_record");
+                const unsigned encoded=readHero ? readHero() : 0u;
+                const unsigned role=encoded>>8, slot=encoded&0xbfu;
+                if(slot>=1 && slot<=32 && role<=2) {
+                    request[0].version=role ? 6 : 5;
+                    request[0].keys|=role<<2;
+                    request[0].keys|=encoded<<24;
+                }
+            }
+        }
+    }
     request[0].keys|=static_cast<uint32_t>(link.status)<<8;
     DWORD written{};
     auto deadline=GetTickCount64()+3000;
@@ -166,13 +189,22 @@ bool Sync(HANDLE pipe,const Input& data,Frame& result,Point& target,HudState& hu
     }
     if (result.marked && (!Receive(pipe,&target,sizeof(target),deadline) || !(std::abs(target.x)<=100000 &&
                               std::abs(target.y)<=100000 && std::abs(target.z)<=100000))) return false;
-    if (!Receive(pipe,&hud,4,deadline) || hud.count>hud.rows.size() || hud.world>7 || hud.flags>1 ||
+    if (!Receive(pipe,&hud,4,deadline) || hud.count>hud.rows.size() || hud.world>7 || (hud.flags>1 && !(hud.flags==3 && request[0].version>=5 && hud.world==6)) ||
         (hud.count && hud.selfIndex>=hud.count) ||
         !Receive(pipe,hud.rows.data(),hud.count*sizeof(HudRow),deadline)) return false;
     for (unsigned i=0;i<hud.count;++i) {
         const auto &row=hud.rows[i];
         if (row.name[20] || row.id<0 || row.flags>15 || row.ping < -1 || row.ping>60000 ||
             !(row.hp>=0 && row.hp<=row.maxHp && row.maxHp<=1000000)) return false;
+    }
+    if(links.multiple) {
+        if(const auto guest=GetModuleHandleW(L"cdmp.asi")) {
+            using Slow=void(*)(unsigned);
+            Slow setSlow=nullptr;
+            *(FARPROC*)&setSlow=GetProcAddress(guest,"cdmp_party_slow");
+            if(setSlow) setSlow(hud.flags==3 && !(request[0].keys & 0x40000000u) ? 1u : 0u);
+        }
+        hud.flags&=1;
     }
     // CDMP draws the real peer. A second projected figure would duplicate it.
     if (link.status!=0) result.count=0;
@@ -213,7 +245,14 @@ bool OpenPanel(const fs::path& panel,unsigned build,HWND owner=nullptr,bool quie
     RosterHud roster;
     // The timer borrows the panel process handle. Disarm it before that
     // handle closes on every exit path, including a broken pipe.
-    struct PanelEntry { ~PanelEntry() { DisconnectEntry(); } } panelEntry;
+    struct PanelEntry {
+        bool online=false;
+        void revoke() {
+            if(online && GetEnvironmentVariableW(L"CRIMSON_STEAM_MOD",nullptr,0))
+                SetEnvironmentVariableW(L"CRIMSON_LOBBY_CLOSED",L"1");
+        }
+        ~PanelEntry() { revoke(); DisconnectEntry(); }
+    } panelEntry;
     // The F8 press which created the panel must not immediately hide it.
     bool awaitRelease = true;
     uint32_t previous = 0;
@@ -238,6 +277,8 @@ bool OpenPanel(const fs::path& panel,unsigned build,HWND owner=nullptr,bool quie
         Point mark{};
         HudState hud{};
         if (!Sync(pipe.value,data,frame,mark,hud)) return false;
+        if(hud.flags) panelEntry.online=true;
+        else if(panelEntry.online) { panelEntry.revoke(); panelEntry.online=false; }
         if (!hud.flags && ((data.keys>>16)&255)==static_cast<unsigned>(Entry::Waiting)) DisconnectEntry();
         const auto phase=UpdateEntry(game,sample.inWorld,sample.hasPosition,frame.reserved==1 && hud.flags,child.value);
         if (hud.flags && !sample.hasPosition) hud.flags|=static_cast<uint8_t>(phase<<4);
