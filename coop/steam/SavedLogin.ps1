@@ -34,7 +34,7 @@ function Invoke-SavedLogin([string[]]$SteamOptions, [Security.SecureString]$Pass
             if (!$reported -and $window -match 'Steam Console Client') {
                 Write-CoopLog INFO 'SteamCMD 已就绪，等待 Steam 登录结果。'
                 $reported = $true
-                $deadline = [DateTime]::UtcNow.AddSeconds(45)
+                $deadline = [DateTime]::UtcNow.AddSeconds(90)
                 $reason = 'SteamCMD 未确认登录。'
             }
             if (!$sent -and !$connected -and !$guard -and $reported -and $window -match '(?i)password\s*:\s*$') {
@@ -59,7 +59,7 @@ function Invoke-SavedLogin([string[]]$SteamOptions, [Security.SecureString]$Pass
                 continue
             }
             if ($window -match '(?i)Waiting for user info\.\.\.\s*OK|Waiting for client config\.\.\.\s*OK') {
-                if (!$connected) { $deadline = [DateTime]::UtcNow.AddSeconds(60); Write-CoopLog INFO 'SteamCMD 登录成功，正在查询应用 3321460。' }
+                if (!$connected) { $deadline = [DateTime]::UtcNow.AddSeconds(60); $reason='已登录，但尚未收到应用状态或 SteamCMD 提示符。'; Write-CoopLog INFO 'SteamCMD 登录成功，正在查询应用 3321460。' }
                 $connected = $true
                 if ($Install) { $deadline = [DateTime]::UtcNow.AddHours(12) }
             }
@@ -67,7 +67,10 @@ function Invoke-SavedLogin([string[]]$SteamOptions, [Security.SecureString]$Pass
                 Write-CoopLog CRITICAL 'SteamCMD reported no license for the requested app. Check your licensed account.'
                 throw 'Steam license check failed.'
             }
-            if ($hold -and $connected -and $window -match '(?i)Steam>\s*$') {
+            # ConPTY may repaint or hide the final prompt. Only the live,
+            # authenticated process can provide the queued app_status response.
+            if ($hold -and $connected -and ($window -match '(?i)Steam>\s*$' -or
+                $window -match '(?is)\bApp\s+Status\s+3321460\b.{0,1600}?\binstall\s+state:\s*[a-z]+')) {
                 # The interactive prompt returns after the queued commands.
                 # Publish no account data, just the ID of this PowerShell process.
                 $window = $part = $null

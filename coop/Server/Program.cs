@@ -10,7 +10,7 @@ using System.Text.Json;
 namespace CrimsonCoop.Server;
 
 internal sealed class Listener(Identity identity, Room room, Settings config, IWorldDriver? driver = null,
-                              bool sharedOnly = false, PlayerSync? saves = null, ManagedTls? managed = null, Accounts? accounts=null)
+                              bool sharedOnly = false, PlayerSync? saves = null, ManagedTls? managed = null, Accounts? accounts=null,CampAuthority? camp=null)
 {
     private long nextConnection;
     private int pending, rejected, tls, helloFailures, timedOut;
@@ -144,7 +144,8 @@ internal sealed class Listener(Identity identity, Room room, Settings config, IW
             var result = denial != null ? new Accepted(denial,0) :
                 sharedOnly ? new Accepted("world_only",0) : room.Enter(join.Name,accounts!=null);
             id = result.Id;
-            await pipe.Send(Kind.Accepted,result,ct,hello.Timestamp == Wire.PingHello ? Wire.LinkReady : null);
+            uint ready=camp==null ? Wire.LinkReady : camp.LocalDonations ? Wire.CampDeltaReady : Wire.CampReady;
+            await pipe.Send(Kind.Accepted,result,ct,hello.Timestamp == Wire.PingHello ? ready : null);
             if (id == 0)
             {
                 Log.Warning($"Join denied ({result.Result}).");
@@ -153,7 +154,7 @@ internal sealed class Listener(Identity identity, Room room, Settings config, IW
             stage="lobby";
             bool first = true, ping = false;
             Pulse? pending = null, expired = null;
-            long sentAt = 0;
+            long sentAt = 0, lastCampAction = -1;
             while (!stop.IsCancellationRequested)
             {
                 timeout.CancelAfter(8000);
@@ -179,6 +180,30 @@ internal sealed class Listener(Identity identity, Room room, Settings config, IW
                     first = false;
                 }
                 var snapshot = room.Apply(id,input,ping,accounts);
+                // Never hold the room/movement lock over a camp disk commit.
+                if(input.Camp is {} poll && camp!=null && accounts!=null && ping && snapshot.HideHost &&
+                    snapshot.HostReady && snapshot.PlayerLink==6 && input.Pilot.InWorld) {
+                    CampReply? change;
+                    long now=Environment.TickCount64;
+                    if(poll.Action!=null && (input.Pilot.Paused || !input.Pilot.HasPosition ||
+                        input.Pilot.HasVitals && input.Pilot.Hp<=0 || lastCampAction>=0 && now-lastCampAction<250))
+                        change=new(poll.Action.Request,"busy",DateTimeOffset.UtcNow.ToUnixTimeSeconds(),null);
+                    else {
+                        if(poll.Action!=null)lastCampAction=now;
+                        change=camp.Sync(join.Name,input.Pilot.Scene,poll);
+                    }
+                    if(change!=null) {
+                        var combined=snapshot with {Camp=change};
+                        // A full multilingual chat backlog and the initial camp
+                        // snapshot can together exceed the frame limit. Keep
+                        // the original chat intact and send camp separately.
+                        if(JsonSerializer.SerializeToUtf8Bytes(combined,Wire.Json).Length>Wire.Limit){
+                            await pipe.Send(Kind.State,snapshot,ct);
+                            combined=combined with {Lines=[]};
+                        }
+                        snapshot=combined;
+                    }
+                }
                 if (ping && (sentAt == 0 ||
                     Stopwatch.GetElapsedTime(sentAt).TotalMilliseconds >= (pending == null ? 1000 : Wire.MaxPingMs)))
                 {
@@ -366,7 +391,11 @@ internal static class Program
                         catch(Exception e){ Log.Error($"Account update failed ({e.GetType().Name})."); }
                 });
             }
-            var service = new Listener(identity,room,config,sharedOnly:sharedOnly,saves:saves,managed:managed,accounts:accounts);
+            var camp=accounts==null ? null : CampAuthority.Open(Path.Combine(dataRoot,"Camp"));
+            if(camp!=null) Log.Info(camp.LocalDonations
+                ? "Shared camp enabled. Trusting authenticated players' local resource deltas."
+                : "Shared camp preview enabled. Independent debit confirmation required.");
+            var service = new Listener(identity,room,config,camp:camp,sharedOnly:sharedOnly,saves:saves,managed:managed,accounts:accounts);
             if (sharedOnly) Log.Info("Shared save only. Local campaign sessions are disabled.");
             if (players) Log.Info("Per-player saves enabled. World progress belongs to the host game.");
             if (players && config.OpenJoin) Log.Info("Open lobby enabled. Player saves still require a signed request.");
@@ -406,6 +435,7 @@ internal static class Program
                 do
                 {
                     if (stopFile != null && File.Exists(stopFile)) break;
+                    camp?.Tick();
                     Report(false);
                     await Task.WhenAny(running,Task.Delay(500,stop.Token));
                 } while (!running.IsCompleted && !stop.IsCancellationRequested);

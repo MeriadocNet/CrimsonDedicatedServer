@@ -38,7 +38,8 @@ public sealed record Snapshot(int Self, int Capacity, Member[] Members, ChatLine
                               [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool HideHost = false,
                               [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ulong? LinkEpoch = null,
                               [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] int? SyncedGuests = null,
-                              [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] PartyView? Party=null)
+                              [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] PartyView? Party=null,
+                              [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] CampReply? Camp=null)
 {
     // The monitored host character is never counted as an authenticated remote player.
     [JsonIgnore]
@@ -83,7 +84,8 @@ internal sealed record Update(Pilot Pilot, string? Chat = null, bool Rally = fal
     [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] PartyAction? Action=null,
     [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] byte? HeroRecord=null,
     [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool FocusActive=false,
-    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] byte ActiveHero=0)
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] byte ActiveHero=0,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] CampPoll? Camp=null)
 {
     internal Kind Type => Chat != null ? Kind.Chat : Rally ? Kind.Rally :
                           Pilot.InWorld ? Kind.Position : Kind.Heartbeat;
@@ -100,6 +102,8 @@ internal sealed partial class Wire(Stream stream) : IDisposable
     public const uint PingHello = 0x43445254, PingConfirm = ~PingHello;
     // Accepted header advertises support for an optional per-guest epoch.
     // Old strict JSON readers must never receive the additional fields.
+    public const uint CampReady=0x434D5033;
+    public const uint CampDeltaReady=0x434D5034;
     public const uint LinkReady = 0x434D5333;
     public const int MaxPingMs = 3000;
     public static readonly JsonSerializerOptions Json = new() {

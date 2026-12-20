@@ -2,7 +2,7 @@
 
 [中文](#中文) · [English](#english) · [Download / 下载](https://github.com/MeriadocNet/CrimsonDedicatedServer/releases) · [CrimsonMultiPlayer](https://github.com/MeriadocNet/CrimsonMultiPlayer)
 
-**[v0.2.0-4090 更新与迁移说明 / Release and migration notes](CHANGELOG.md)**
+**[v0.2.1-4090 待测试 / Pending testing · 更新与迁移说明 / Release and migration notes](CHANGELOG.md)**
 
 ## 中文
 

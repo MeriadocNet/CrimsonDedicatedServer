@@ -4,6 +4,7 @@
 #endif
 
 #include "Camera.h"
+#include "CampStock.h"
 #include "Telemetry.h"
 #include <Windows.h>
 #include <cmath>
@@ -186,6 +187,23 @@ void VerifyBuild(unsigned build) {
 }
 
 int main() {
+    coop::CampBalances balances;
+    coop::CampFrame f{10,{1},0,{300550,2929,1010,10,22441}};
+    CHECK(balances.receive(f,10,1));
+    CHECK(balances.read(10,2).stock[2]==1010);
+    CHECK(!balances.read(11,2).epoch);
+    f.stock[2]+=6;
+    CHECK(!balances.receive(f,10,3));
+    ++f.revision;
+    f.donated[2]=6;
+    CHECK(balances.receive(f,10,4));
+    CHECK(balances.read(10,5).donated[2]==6);
+    f.donated[2]=7;
+    CHECK(!balances.receive(f,10,5));
+    CHECK(balances.read(10,5).stock[2]==1016);
+    CHECK(!balances.read(10,1504).epoch);
+    CHECK(balances.receive({},10,1505));
+    CHECK(!balances.read(10,1506).epoch);
     CHECK(!coop::detail::LayoutEnabled());
     VerifyBuild(4084);
     VerifyBuild(4090);

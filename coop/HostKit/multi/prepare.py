@@ -275,9 +275,26 @@ def exploration(net):
         raise ValueError("Unrecognized CDMP 4090 session dispatch")
     shutil.copyfile(HERE / "exploration.h", net / "exploration.h")
     code = '#include "exploration.h"\n' + code
+    code = once(code, "    void write(const RecordHeader& h, const uint8_t* data) {", """    exploration::CampObserver camp_donation;
+    void write(const RecordHeader& h, const uint8_t* data) {""")
+    code = once(code, "        (c2s ? window_c2s : window_s2c)[op]++;", """        if (exit_save_enabled) {
+            if(h.size!=h.copied || h.size<5 || h.size!=5u+payload_len) camp_donation={};
+            else {
+                if(auto d=camp_donation.observe(h.t_us,c2s,op,{data+5,payload_len})) {
+                    if(!camp_events.push(GetTickCount64(),d))log::warn("Camp observation queue full");
+                    else log::info("Camp: matching local receipts resource={} delta={} (pending server verification)",d.resource,d.amount);
+                }
+                if(camp_donation.loaded) {
+                    const auto& a=camp_donation.stock.amounts;
+                    log::info("Camp: local stock funds={} food={} timber={} stone={} weapons={} (read only)",a[0],a[1],a[2],a[3],a[4]);
+                }
+            }
+        }
+        (c2s ? window_c2s : window_s2c)[op]++;""")
     code = once(code, "uint8_t* g_ret_stub = nullptr;", "// Shared local dispatch return, declared above.")
     code = once(code, "void on_post_packet(safetyhook::Context& ctx) {", """uint8_t* g_ret_stub = nullptr;
 exploration::Policy party_policy;
+exploration::CampQueue camp_events;
 exploration::ExitSave exit_save;
 std::atomic<uint32_t> exit_session{0};
 bool exit_save_enabled=false;
@@ -340,6 +357,11 @@ void on_post_packet(safetyhook::Context& ctx) {
         else log::error("Exploration: no validated local quest filter available");
     }
     QueryPerformanceFrequency(&g_qpc_freq);''')
+    code += '''
+extern "C" __declspec(dllexport) uint64_t cdmp_take_camp_donation(unsigned linked) noexcept {
+    return cdmp::net::camp_events.take(GetTickCount64(),linked!=0);
+}
+'''
     path.write_text(code, "utf-8")
 
 

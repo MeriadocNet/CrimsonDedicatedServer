@@ -1,4 +1,8 @@
 #include "Beacon.h"
+#include "CampStock.h"
+#include <cstdio>
+#include <cstring>
+#include <share.h>
 #include "RosterHud.h"
 #include "WorldLink.h"
 #include "TitleJoin.h"
@@ -144,13 +148,24 @@ bool Receive(HANDLE pipe,void* dest,DWORD size,ULONGLONG deadline) {
 
 #include "SteamBoot.inl"
 
+CampBalances balances;
 bool Sync(HANDLE pipe,const Input& data,Frame& result,Point& target,HudState& hud) {
     auto links=ReadWorldLinks();
     const auto& link=links.slots[0];
+    uint64_t donation{};
     std::array<Input,2> request{data,Pack(link.peer,true,static_cast<uint32_t>(link.ping))};
     if (links.multiple) {
         request[0].version=4;
+        if(const auto guest=GetModuleHandleW(L"cdmp.asi")) {
+            using ReadDonation=uint64_t(*)(unsigned);
+            ReadDonation take=nullptr;
+            *(FARPROC*)&take=GetProcAddress(guest,"cdmp_take_camp_donation");
+            if(take)donation=take((data.flags&1) && (link.status==6 || link.status==3) && link.epoch!=0);
+            // Local pipe extension: one resource key and its observed change.
+            if(donation)request[0].zero=1;
+        }
         if((data.flags&1) && link.status==6) {
+            if(link.epoch)request[0].zero|=6;
             using HeroRecord=unsigned(*)();
             if(const auto guest=GetModuleHandleW(L"cdmp.asi")) {
                 using PartyPosition=bool(*)(float*);
@@ -178,6 +193,7 @@ bool Sync(HANDLE pipe,const Input& data,Frame& result,Point& target,HudState& hu
     if (!WriteFile(pipe,request.data(),sizeof(request),&written,nullptr) || written!=sizeof(request) ||
         (links.multiple && (!WriteFile(pipe,&link.epoch,sizeof(link.epoch),&written,nullptr) ||
                             written!=sizeof(link.epoch))) ||
+        (donation && (!WriteFile(pipe,&donation,sizeof(donation),&written,nullptr) || written!=sizeof(donation))) ||
         !Receive(pipe,&result,4,deadline) || result.version!=3 || result.count>result.peers.size() ||
         result.marked>1 || result.reserved>1 ||
         (result.reserved && ((data.keys>>16)&255)!=static_cast<unsigned>(Entry::Ready)) ||
@@ -197,6 +213,29 @@ bool Sync(HANDLE pipe,const Input& data,Frame& result,Point& target,HudState& hu
         if (row.name[20] || row.id<0 || row.flags>15 || row.ping < -1 || row.ping>60000 ||
             !(row.hp>=0 && row.hp<=row.maxHp && row.maxHp<=1000000)) return false;
     }
+    CampFrame stock{};
+    if((request[0].zero&2) && !Receive(pipe,&stock,sizeof(stock),deadline))return false;
+    if(!balances.receive(stock,link.epoch,GetTickCount64()))return false;
+#ifdef COOP_CAMP_TRACE
+    static CampFrame previous{};
+    if(stock.epoch && (stock.epoch!=previous.epoch || stock.world!=previous.world || stock.revision!=previous.revision)){
+        static FILE* output=[]{
+            wchar_t path[MAX_PATH]{};
+            auto n=GetModuleFileNameW(nullptr,path,MAX_PATH);
+            if(!n || n>=MAX_PATH || !wcsrchr(path,L'\\'))return static_cast<FILE*>(nullptr);
+            wcsrchr(path,L'\\')[1]=0;
+            auto file=std::wstring(path)+L"CampSync-R9-"+std::to_wstring(GetCurrentProcessId())+L"-"+
+                std::to_wstring(GetTickCount64())+L".log";
+            return _wfsopen(file.c_str(),L"wbx",_SH_DENYWR);
+        }();
+        if(output){
+            std::fprintf(output,"revision=%lld",static_cast<long long>(stock.revision));
+            for(unsigned i=0;i<5;i++)std::fprintf(output," %u=%u(+%lld)",11+i,stock.stock[i],static_cast<long long>(stock.donated[i]));
+            std::fprintf(output,"\n");std::fflush(output);
+        }
+    }
+    previous=stock;
+#endif
     if(links.multiple) {
         if(const auto guest=GetModuleHandleW(L"cdmp.asi")) {
             using Slow=void(*)(unsigned);
@@ -397,6 +436,14 @@ int wmain(int argc,wchar_t** argv) {
     return 0;
 }
 #else
+// Read-only source for the native camp adapter. Never expose player inventories.
+extern "C" __declspec(dllexport) bool CrimsonReadCampStock(coop::CampFrame* out,unsigned size) {
+    if(!out || (size!=sizeof(*out) && size!=offsetof(coop::CampFrame,donated)))return false;
+    const auto link=coop::ReadWorldLink();
+    const auto frame=balances.read(link.status==6 ? link.epoch : 0,GetTickCount64());
+    std::memcpy(out,&frame,size);
+    return frame.epoch!=0;
+}
 extern "C" __declspec(dllexport) void InitializeASI() {
     static LONG once{};
     if (InterlockedExchange(&once,1)) return;

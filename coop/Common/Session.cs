@@ -168,7 +168,8 @@ internal static class Session
         using var wire = await OpenAsync(tcp,endpoint,name,access,Kind.Join,0,life.Token);
         var accepted = await wire.ReadFrame(life.Token, Kind.Accepted);
         var reply = accepted.Decode<Accepted>();
-        bool supportsEpoch = accepted.Timestamp == Wire.LinkReady;
+        bool supportsCamp = accepted.Timestamp is Wire.CampReady or Wire.CampDeltaReady;
+        bool supportsEpoch = accepted.Timestamp==Wire.LinkReady || supportsCamp;
         if (reply.Result != "ok") throw new SessionError(reply.Result switch {
             "world_only" => "此服务只接受共享存档请求，请使用“检查世界”",
             "full" => "服务器人数已满", "name" => "昵称无效或已被使用",
@@ -193,6 +194,7 @@ internal static class Session
             uint? stamp = Wire.PingConfirm;
             do {
                 var state = update();
+                if (!supportsCamp && state.Camp!=null) state=state with {Camp=null};
                 if (!supportsEpoch && state.LinkEpoch != null) state = state with { LinkEpoch = null };
                 await Write(state.Type, state, stamp);
                 stamp = null;

@@ -1,3 +1,19 @@
+## v0.2.1-4090 · 待测试 / Pending testing
+
+**仅供已有 v0.2.0-4090 的私人测试服和配套客户端升级。** 两端都需更新。游戏在本地扣除物品，服务端按资源点累加食物、木材和矿石，向客户端下发余额和累计捐赠量。背包和个人仓库保持独立。测试配置接受已登录客户端报告的增量，单次上限 10000，无法独立核实扣除。仅邀请可信玩家。
+
+1. 备份并正常停服，退出游戏，等待上传完成。将服务端包中的 `CampSync-R9-Server` 放在 `Start.cmd` 同级，将客户端包中的 `CampSync-R9-Client` 放在 `bin64` 同级。保留目录名。
+2. 两端依次运行 `0-Check.cmd` 和 `1-Enable.cmd`。公开示例使用场景 2164391937，首次创建的独立测试账本从零开始。已有规则受保护。启动服务端，再通过 Steam 加入同一世界。测试时不要重新挂载 DMM。
+3. 两人分别捐一件高级木材。检查双方 `bin64/CampSync-R9-*.log` 中资源 13 是否依次增加 6 和 12 点（累计）。如无日志，请先暂停捐赠。已做离线测试，双机实测待完成。尚未接入游戏原生资源栏刷新，无额外覆盖层。
+4. 恢复前再次正常退出并停服，两端运行 `2-Restore.cmd`。保留账本和备份，已消耗的物品不会通过恢复程序返还。
+
+**Private test upgrade for existing v0.2.0-4090 installations.** Update both sides. The game consumes items locally. The host adds food, timber and ore points and distributes balances and cumulative contributions. Inventories and personal storage stay separate. Only invite trusted players. The host accepts client reports up to 10,000 points per donation without independent debit verification.
+
+1. Back up, shut down the host, exit the game and wait for uploads. Extract `CampSync-R9-Server` beside `Start.cmd` and `CampSync-R9-Client` beside `bin64`. Keep both folder names.
+2. Run `0-Check.cmd` then `1-Enable.cmd` on each side. The example uses scene 2164391937 and a separate ledger starting at zero. Existing rules are protected. Start the host and join through Steam. Avoid remounting DMM during testing.
+3. Have each player donate one high-grade timber in turn. Check resource 13 in both `bin64/CampSync-R9-*.log` files for cumulative increases of 6 then 12. Stop if logs are missing. Offline checks passed. Two-machine verification and native HUD refresh are pending. No custom overlay is used.
+4. After a clean shutdown on both sides, run `2-Restore.cmd` on each. The ledger and backups remain. Restoring binaries does not refund consumed items.
+
 ## v0.2.0-4090 · Windows x64
 
 **升级前请备份。服务端和所有客户端需同时升级。** 仅适配游戏 1.0.0.4090。
