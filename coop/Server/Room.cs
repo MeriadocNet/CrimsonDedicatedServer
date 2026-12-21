@@ -252,7 +252,7 @@ internal sealed class Room(int capacity, Func<long>? monotonic = null, Func<Host
 
     public Snapshot Apply(int id, Update input, bool includePing = false, Accounts? accounts=null)
     {
-        if (input.ActiveHero>2 || input.HeroRecord is >31 || !input.Pilot.Valid() || input.Chat != null && (!Wire.Message(input.Chat) || input.Rally))
+        if (input.ActiveHero>3 || input.HeroRecord is >31 || !input.Pilot.Valid() || input.Chat != null && (!Wire.Message(input.Chat) || input.Rally))
             throw new InvalidDataException();
         lock(gate)
         {
@@ -277,7 +277,10 @@ internal sealed class Room(int capacity, Func<long>? monotonic = null, Func<Host
             byte hero=slot.HasValue ? input.ActiveHero : (byte)0;
             if(player.ActiveHero!=hero) {
                 player.ActiveHero=hero;
-                if(hero!=0) Log.Info($"<{player.Name}> observed character={(hero==1 ? "Kliff" : "Damiane")}");
+                if(hero!=0) {
+                    var label=hero switch {1=>"Kliff",2=>"Damiane",3=>"Oongka",_=>"Unknown"};
+                    Log.Info($"<{player.Name}> observed character={label}");
+                }
             }
             if(player.HeroRecord!=slot)
             {

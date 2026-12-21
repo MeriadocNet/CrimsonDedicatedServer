@@ -135,6 +135,8 @@ def build(target, *, verified_null=False):
             add(script + ".py")
         add("tools/first_host.py", "first_host.py")
         add("README.md", "README.md")
+        add("CHANGELOG.md", "CHANGELOG.md")
+        add("tools/camp-rules.example.json", "camp-rules.example.json")
         terrain = worlds._inventory(ROOT / "Terrain", "tiles")
         if len(terrain)!=50:
             raise ValueError("Missing collision resources")

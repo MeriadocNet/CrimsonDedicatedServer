@@ -1,3 +1,27 @@
+## v0.2.2-4090 · 翁卡联机支持 / Oongka support
+
+**Windows x64 · 游戏 1.0.0.4090 · 预发布**
+
+服务端现在能区分克里夫、德米安和翁卡，向同房间玩家转发已确认的角色状态，并在切换时记录英文日志。新客户端会先确认大厅是否支持翁卡，避免向旧服发送无法识别的角色编号。建议两端同时升级。
+
+- **全新部署**　下载 `CrimsonDedicatedServer-0.2.2-4090.zip`，解压到独立目录，按 README 运行 `Launch.cmd`。含运行组件和 50 块碰撞数据。请自行准备正版游戏和已离开序章的 4090 存档。不要使用开篇场景 2164391936 的存档。
+- **升级已有服务器**　使用 `CrimsonDedicatedServer-0.2.2-4090-Update.zip`，支持 0.2.0、已启用 R9 的 0.2.1 和 0.2.1 翁卡测试版。正常停服并备份。已开启 R9 的服保持其文件状态。把整个 `Update-0.2.2-4090` 目录解压到 `Start.cmd` 旁，运行 `0-Check.cmd`、`1-Enable.cmd`，再运行检查确认显示 `0.2.2 active`。校验失败时停止操作。用原来的 `Start.cmd` 启动。停服后可用 `2-Restore.cmd` 回退。保留 Original 备份。
+- **数据保留**　升级只替换大厅程序及其校验记录，保留世界、角色、营地规则和账本。新服默认关闭营地捐赠。仅限可信测试服在没有旧营地数据且已停服时，将 `camp-rules.example.json` 复制为部署目录下的 `ServerData/Camp/rules.json`。示例适用场景 2164391937，余额从零开始，接受客户端报告的增量。
+
+**验证范围**　已完成本机 16 客户端联调、角色状态与旧协议兼容测试。实际多人游戏中的伙伴模型显示仍待验证。发行包不含游戏、账号或存档。
+
+### English
+
+**Windows x64 · Crimson Desert 1.0.0.4090 · Prerelease**
+
+The lobby distinguishes Kliff, Damiane and Oongka, distributes confirmed character states and logs changes. Updated clients check for Oongka support before reporting the new role to older hosts. Update both sides for the full roster.
+
+- **Fresh install**　Extract `CrimsonDedicatedServer-0.2.2-4090.zip` into a separate directory and follow the README to run `Launch.cmd`. The kit includes runtime components and 50 collision tiles. Supply your licensed game and a 4090 save beyond the prologue. Avoid opening scene 2164391936.
+- **Existing server**　Use `CrimsonDedicatedServer-0.2.2-4090-Update.zip` with 0.2.0, active 0.2.1 R9 or the 0.2.1 Oongka test build. Shut down and back up the deployment. Leave R9 enabled if present. Extract the whole `Update-0.2.2-4090` folder beside `Start.cmd`. Run Check, Enable and Check again. Stop on any mismatch. After `0.2.2 active` appears, use the usual `Start.cmd`. Keep Original. To roll back, shut down and run Restore in the same folder.
+- **Data**　Only the lobby executable and its manifest entry change. Existing saves, characters, camp rules and ledgers stay intact. Camp donations are off by default on new hosts. Trusted test hosts without prior camp data may copy `camp-rules.example.json` to `ServerData/Camp/rules.json` while stopped. This example trusts client-reported donations, uses scene 2164391937 and starts at zero.
+
+Offline checks covered 16 loopback clients, character updates and compatibility. Live multiplayer model rendering is pending. No game files, accounts or saves are included.
+
 ## v0.2.1-4090 · 待测试 / Pending testing
 
 **仅供已有 v0.2.0-4090 的私人测试服和配套客户端升级。** 两端都需更新。游戏在本地扣除物品，服务端按资源点累加食物、木材和矿石，向客户端下发余额和累计捐赠量。背包和个人仓库保持独立。测试配置接受已登录客户端报告的增量，单次上限 10000，无法独立核实扣除。仅邀请可信玩家。

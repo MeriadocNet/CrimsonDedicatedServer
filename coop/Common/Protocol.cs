@@ -105,6 +105,10 @@ internal sealed partial class Wire(Stream stream) : IDisposable
     public const uint CampReady=0x434D5033;
     public const uint CampDeltaReady=0x434D5034;
     public const uint LinkReady = 0x434D5333;
+    // Old lobbies reject ActiveHero=3. New lobbies advertise it on the
+    // first Ping and following State without changing the CD/2 JSON shape
+    // or the Accepted tags used for camp and link support.
+    public const uint HeroHello=0x48455233, HeroConfirm=~HeroHello;
     public const int MaxPingMs = 3000;
     public static readonly JsonSerializerOptions Json = new() {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,

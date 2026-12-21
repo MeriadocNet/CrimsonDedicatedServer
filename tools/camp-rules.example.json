@@ -1,0 +1,26 @@
+{
+  "World": "f0dd2648-10da-436c-9181-9115a1bfd376",
+  "Scene": 2164391937,
+  "Radius": 100,
+  "Materials": [
+    11,
+    12,
+    13,
+    14,
+    15
+  ],
+  "Personnel": [],
+  "Posts": [],
+  "Levels": {},
+  "Missions": {},
+  "Structures": {},
+  "InitialStock": {
+    "11": 0,
+    "12": 0,
+    "13": 0,
+    "14": 0,
+    "15": 0
+  },
+  "LocalDonations": true,
+  "MaxDonation": 10000
+}

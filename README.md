@@ -2,9 +2,11 @@
 
 [中文](#中文) · [English](#english) · [Download / 下载](https://github.com/MeriadocNet/CrimsonDedicatedServer/releases) · [CrimsonMultiPlayer](https://github.com/MeriadocNet/CrimsonMultiPlayer)
 
-**[v0.2.1-4090 待测试 / Pending testing · 更新与迁移说明 / Release and migration notes](CHANGELOG.md)**
+**[v0.2.2-4090 预发布 / Prerelease · 更新与迁移说明 / Release and migration notes](CHANGELOG.md)**
 
 ## 中文
+
+服务端支持翁卡角色状态和切换日志。已有 0.2.0 或 0.2.1 的服请按更新说明使用增量包，保留现有世界和玩家角色。
 
 《红色沙漠》Windows x64 **1.0.0.4090** 非官方实验性联机主机。需要本机完整正版游戏、有效许可、已登录的 Steam 桌面会话及首次联网。SteamCMD 单独运行不能代替 SteamAPI。发行包不含游戏、账号、密钥或任何存档。
 
@@ -12,7 +14,7 @@
 
 ### 启动与默认存档
 
-1. 从 Releases 下载 CrimsonDedicatedServer-4090.zip，解压到游戏目录之外的本地 NTFS 可写目录。停止其他游戏实例，登录持有许可的 Steam 账号。首次配置前备份个人档。
+1. 从 Releases 下载 CrimsonDedicatedServer-0.2.2-4090.zip，解压到游戏目录之外的本地 NTFS 可写目录。停止其他游戏实例，登录持有许可的 Steam 账号。首次配置前备份个人档。
 2. 准备**专用、可分享**的 4090 存档。完成序章，离开任务演出和强制剧情，进入自由探索后正常保存并退出。测试目标场景为 2164391937。**不要用开篇场景 2164391936 的档**，否则客户端可能一直显示“场景不同”。不要求主线全通。内置 50 块碰撞数据只覆盖采样区域，同场景也可能超出覆盖范围。请核对 World-Watch.cmd 的碰撞绑定和世界就绪状态。
 3. 双击 **Launch.cmd**，首次选择完整游戏目录、监听地址及端口。按提示拖入一个含 save.save 和 lobby.save 的槽位目录，例如 %LOCALAPPDATA%\Pearl Abyss\CD\save\数字账号\slot102。两个文件必须来自同一次保存。确认 YES 后会复制到服务端隔离目录，并生成 ServerData\Starter\4090\slot102.cds。原目录不改动。新玩家将得到这份档中的角色、装备、任务等数据，务必使用允许分发的档。
 4. 按提示在本机配置 SteamCMD。后续双击 Launch.cmd 会保留现有世界。只将根目录生成的 **64 位十六进制文件名.sha256** 通过可信渠道给玩家，文件是公开模板摘要。不要分享 ServerData、private、登录文件或玩家档。自建服首次加入的校验方法见客户端 README。换档请先停服、备份整个目录，在新目录重新配置。已有角色不会自动重置。
@@ -29,6 +31,8 @@
 Windows x64、Git、VS 2022 桌面 C++ 工作负载、Windows SDK、CMake 3.24+、.NET 10 SDK、PowerShell 7.3+、Python 3.14。下方命令从仓库根目录执行。发行打包还需准备固定版本的上游依赖、游戏、运行时和通过哈希校验的二进制。详见 [BUILD.md](BUILD.md)。
 
 ## English
+
+The lobby now supports Oongka and logs character changes. Existing 0.2.0 and 0.2.1 hosts should use the update archive to preserve their data.
 
 Unofficial experimental Windows x64 host for **Crimson Desert 1.0.0.4090**. Provide a complete licensed game, an online Steam desktop session and initial network access. SteamCMD alone cannot initialize the game's SteamAPI. No game, credentials, private keys or saves are distributed.
 

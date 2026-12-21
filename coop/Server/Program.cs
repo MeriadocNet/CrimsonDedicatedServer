@@ -204,6 +204,7 @@ internal sealed class Listener(Identity identity, Room room, Settings config, IW
                         snapshot=combined;
                     }
                 }
+                bool advertiseHeroes=ping && sentAt==0;
                 if (ping && (sentAt == 0 ||
                     Stopwatch.GetElapsedTime(sentAt).TotalMilliseconds >= (pending == null ? 1000 : Wire.MaxPingMs)))
                 {
@@ -211,9 +212,9 @@ internal sealed class Listener(Identity identity, Room room, Settings config, IW
                     expired = pending;
                     pending = new Pulse(Guid.NewGuid());
                     sentAt = Stopwatch.GetTimestamp();
-                    await pipe.Send(Kind.Ping,pending,ct);
+                    await pipe.Send(Kind.Ping,pending,ct,advertiseHeroes ? Wire.HeroHello : null);
                 }
-                await pipe.Send(Kind.State,snapshot,ct);
+                await pipe.Send(Kind.State,snapshot,ct,advertiseHeroes ? Wire.HeroConfirm : null);
             }
         }
         catch (Exception ex) when (stop.IsCancellationRequested &&

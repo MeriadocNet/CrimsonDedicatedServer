@@ -106,6 +106,23 @@ internal sealed class ClientAccess
 
 internal static class Session
 {
+    // One instance per connection. Only the reader advances negotiation.
+    // The sender may continue reporting positions while it awaits confirmation.
+    internal sealed class HeroSupport
+    {
+        private bool hello;
+        private volatile bool confirmed;
+        internal void Observe(Wire.Frame frame)
+        {
+            if (confirmed) return;
+            if (hello && frame.Type==Kind.State && frame.Timestamp==Wire.HeroConfirm) confirmed=true;
+            hello=frame.Type==Kind.Ping && frame.Timestamp==Wire.HeroHello;
+        }
+
+        internal Update ForServer(Update value) =>
+            value.ActiveHero==3 && !confirmed ? value with { ActiveHero=0 } : value;
+    }
+
     internal static Task<Wire> OpenAsync(TcpClient tcp, string endpoint, string name, Pair pair,
         Kind purpose, int build, CancellationToken token)
         => OpenAsync(tcp,endpoint,name,ClientAccess.Paired(pair),purpose,build,token);
@@ -175,6 +192,7 @@ internal static class Session
             "full" => "服务器人数已满", "name" => "昵称无效或已被使用",
             "version" => "请更新客户端", _ => access.Open ? "服务器未开放直连或拒绝加入" : "配对密钥不匹配" });
         using var writer = new SemaphoreSlim(1,1);
+        var heroes = new HeroSupport();
         var outgoing = Send();
         var incoming = Read();
         try { await await Task.WhenAny(incoming, outgoing); }
@@ -193,7 +211,7 @@ internal static class Session
             using var frames = new PeriodicTimer(TimeSpan.FromMilliseconds(50));
             uint? stamp = Wire.PingConfirm;
             do {
-                var state = update();
+                var state = heroes.ForServer(update());
                 if (!supportsCamp && state.Camp!=null) state=state with {Camp=null};
                 if (!supportsEpoch && state.LinkEpoch != null) state = state with { LinkEpoch = null };
                 await Write(state.Type, state, stamp);
@@ -210,6 +228,7 @@ internal static class Session
                 if (frame.Type == Kind.Ping)
                 {
                     await Write(Kind.Pong, frame.Decode<Pulse>());
+                    if (supportsEpoch) heroes.Observe(frame);
                     continue;
                 }
                 var s = frame.Decode<Snapshot>();
@@ -224,12 +243,13 @@ internal static class Session
                     s.Members.Length > s.Capacity || s.Lines.Length > Wire.MaxLines ||
                     s.Members.Count(m => m?.Id == reply.Id) != 1 ||
                     s.Members.Any(m => m is null || m.Id <= 0 || !Wire.Name(m.Name) || !m.Pilot.Valid()
-                        || m.PingMs is < 0 or > Wire.MaxPingMs) ||
+                        || m.ActiveHero>3 || m.HeroRecord is >31 || m.PingMs is < 0 or > Wire.MaxPingMs) ||
                     s.Lines.Any(l => l is null || !Wire.Name(l.Name) || !Wire.Message(l.Text)) ||
                     s.Members.Select(m => m.Id).Distinct().Count() != s.Members.Length ||
                     (s.Rally is {} marker && (!Wire.Name(marker.Name) || marker.SecondsLeft is <1 or >90 ||
                      Math.Abs(marker.X)>100000 || Math.Abs(marker.Y)>100000 || Math.Abs(marker.Z)>100000)))
                     throw new InvalidDataException();
+                if (supportsEpoch) heroes.Observe(frame);
                 if (s.Lines.Length > 0) history = history.Concat(s.Lines).TakeLast(Wire.MaxLines).ToArray();
                 receive(s with { Lines = history });
                 life.CancelAfter(8000);
