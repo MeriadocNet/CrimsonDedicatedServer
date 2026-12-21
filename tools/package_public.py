@@ -57,13 +57,14 @@ def get_runtime(url, expected):
 def command(name):
     # Use the script's own location. No changes to system PATH or execution policy.
     steps = 'set "CRIMSON_HOST_STEPS=1"\n' if name == "start" else ""
+    pause = 'if not "%result%"=="0" ' if name == "stop" else ""
     return (f"""@echo off
 setlocal DisableDelayedExpansion
 pushd "%~dp0" || exit /b 1
 {steps}"%~dp0runtime\\python\\python.exe" -X utf8 -B -u "%~dp0deploy.py" {name} %*
 set "result=%errorlevel%"
 popd
-if "%~1"=="" if not defined CD4090_BATCH pause
+{pause}if "%~1"=="" if not defined CD4090_BATCH pause
 exit /b %result%
 """).replace("\n", "\r\n").encode("ascii")
 

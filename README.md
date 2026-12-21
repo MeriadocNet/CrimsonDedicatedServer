@@ -6,7 +6,7 @@
 
 ## 中文
 
-服务端支持翁卡角色状态和切换日志。已有 0.2.0 或 0.2.1 的服请按更新说明使用增量包，保留现有世界和玩家角色。
+本次 0.2.2 修复版沿用 NewWorld 完整包文件名，请核对发布页 SHA-256。旧增量包只更新大厅。停服保存功能需要完整新版，请在独立目录部署并保留原有数据。
 
 《红色沙漠》Windows x64 **1.0.0.4090** 非官方实验性联机主机。需要本机完整正版游戏、有效许可、已登录的 Steam 桌面会话及首次联网。SteamCMD 单独运行不能代替 SteamAPI。发行包不含游戏、账号、密钥或任何存档。
 
@@ -39,7 +39,7 @@
 3. **首次导入。** 按对应入口的提示确认游戏根目录、监听地址和端口。拖入一个存档槽目录，例如 `%LOCALAPPDATA%\Pearl Abyss\CD\save\数字账号\slot102`，内含同一次保存的 `save.save` 和 `lobby.save`。输入 `YES` 后，工具将存档复制到隔离目录并生成 `ServerData\Starter\4090\slot102.cds`，原档不变。**新玩家会收到模板中的角色、装备和任务进度，只选允许分享的档。** 按提示在主机上配置 SteamCMD。
 4. **自建服模板校验。** 仅通过可信渠道分发部署根目录生成的 `<服务器证书的 64 位十六进制摘要>.sha256`。文件内容为模板的 SHA-256。玩家将其原名放入 `%LOCALAPPDATA%\CrimsonCoop\TrustedStarters`。默认服直接使用匹配安装器内置的模板摘要，详见[客户端说明][player]。不要分发 `ServerData`、`private`、登录文件或玩家档。
 5. **开放加入。** 默认端口为 **TCP 和 UDP 31337**。按需配置防火墙和端口映射。`0.0.0.0` 仅作监听地址。开放加入后，能访问端口的玩家均可申请席位。用 `Configure-Network.cmd` 调整设置，打开 `World-Watch.cmd`，确认地形已绑定且世界就绪后再邀请玩家。
-6. **停服与迁移。** 用 `Stop.cmd` 正常停服。更换世界或切换存档依赖前，先备份完整部署目录，在新目录重新配置。已有角色单独保存。旧服升级请按[迁移说明](CHANGELOG.md)执行，避免将完整包直接覆盖到运行目录。
+6. **停服与迁移。** 等玩家正常退出并回传个人进度后，运行 `Stop.cmd`。专用 Null 主机进入世界后，停服会关闭联机监听并请求游戏自动保存。核验新存档、备份和地形后，启动器立即结束本次主机游戏进程。如保存失败，保留启动窗口，排查错误后重试 `Stop.cmd`。更换世界或切换存档依赖前，先备份完整部署目录，在新目录重新配置。已有角色单独保存。旧服升级请按[迁移说明](CHANGELOG.md)执行，避免将完整包直接覆盖到运行目录。
 
 ### 已实现和限制
 
@@ -53,7 +53,7 @@ Windows x64、Git、VS 2022 桌面 C++ 工作负载、Windows SDK、CMake 3.28+�
 
 ## English
 
-The lobby now supports Oongka and logs character changes. Existing 0.2.0 and 0.2.1 hosts should use the update archive to preserve their data.
+This 0.2.2 fix retains the NewWorld filename. Check the SHA-256 on the release page. The legacy update ZIP covers only the lobby. For save-before-shutdown, deploy the full kit in a separate directory and preserve the existing data.
 
 Unofficial experimental Windows x64 host for **Crimson Desert 1.0.0.4090**. Provide a complete licensed game, an online Steam desktop session and initial network access. SteamCMD alone cannot initialize the game's SteamAPI. No game, credentials, private keys or saves are distributed.
 
@@ -84,7 +84,7 @@ For a new deployment, download [CrimsonDedicatedServer-0.2.2-4090-NewWorld.zip][
 3. **Import a slot.** Confirm the game folder, bind address and port when prompted. Drop one slot folder, such as `%LOCALAPPDATA%\Pearl Abyss\CD\save\ACCOUNT\slot102`, containing `save.save` and `lobby.save` from the same save. Type `YES` to copy it to the isolated profile and create `ServerData\Starter\4090\slot102.cds`. The original stays intact. **New guests receive the character, equipment and quest progress. Only use a save you can share.** Configure SteamCMD on the host when prompted.
 4. **Verify a self-hosted template.** Share only the generated `<64-hex-server-certificate-hash>.sha256` from the host root through a trusted channel. It contains the starter template's SHA-256. Guests keep the filename and put it in `%LOCALAPPDATA%\CrimsonCoop\TrustedStarters`. The default server uses the checksum embedded in its matching installer. See the [client guide][player]. Keep `ServerData`, `private`, login files and player saves private.
 5. **Allow joins.** Configure firewall rules and port forwarding for **TCP and UDP 31337** as needed. Use `0.0.0.0` for binding only. With open join enabled, anyone who can reach the port may request a seat. Adjust settings with `Configure-Network.cmd`. Wait for `World-Watch.cmd` to show terrain binding and world readiness before inviting players.
-6. **Stop or migrate.** Use `Stop.cmd` for normal shutdown. To change worlds or DLC requirements, back up the entire deployment and provision a fresh folder. Existing characters are stored separately. For upgrades, follow the [migration notes](CHANGELOG.md) and avoid extracting a full kit over an existing server.
+6. **Stop or migrate.** Wait for players to exit and finish uploading their characters, then run `Stop.cmd`. Once the dedicated Null host has entered the world, stopping closes the listener and requests an in-game autosave. After verifying the fresh save, backup and terrain cache, the launcher immediately ends its own host game process. If saving fails, keep the launcher open, check the error and retry `Stop.cmd`. To change worlds or DLC requirements, back up the entire deployment and provision a fresh folder. Existing characters are stored separately. For upgrades, follow the [migration notes](CHANGELOG.md) and avoid extracting a full kit over an existing server.
 
 ### Features and limits
 

@@ -61,6 +61,34 @@ def read_json(path):
         return {}
 
 
+def _await_stop(run, request_id):
+    """Report what the host actually did, never infer success from a posted request."""
+    deadline = time.monotonic() + 50
+    last_step = None
+    while time.monotonic() < deadline:
+        state = read_json(STATUS)
+        if state.get("run") != run:
+            break
+        if state.get("stop_id") == request_id:
+            step = state.get("stop_result")
+            if step == "failed":
+                host_log.error("Stop failed. No saved shutdown was confirmed. Check Start.cmd before retrying.")
+                return 1
+            if state.get("phase") == "exited":
+                if step == "saved" and state.get("exit_code") == 0:
+                    host_log.info("World saved and backed up. The supervised host game has exited.")
+                    return 0
+                break
+            if step != last_step and step in ("draining", "requested", "verifying"):
+                host_log.info({"draining":"Closing the multiplayer listener.",
+                               "requested":"Waiting for the game to accept the save request.",
+                               "verifying":"Checking new save files, backup and terrain."}[step])
+                last_step = step
+        time.sleep(0.2)
+    host_log.error("Shutdown was not confirmed. Check the running host before restarting.")
+    return 1
+
+
 def command(name):
     isolation.ensure_directory(RUNTIME)
     state = read_json(STATUS)
@@ -75,8 +103,13 @@ def command(name):
         raise RuntimeError("There is no fresh host heartbeat")
     if state["mode"] in PRIVATE_MODES and name != "stop":
         raise RuntimeError("Cannot move a private desktop window into this desktop")
-    write_json(CONTROL, {"run": state["run"], "command": name, "id": uuid.uuid4().hex})
+    if name == "stop" and state.get("save_stop") and state["phase"] == "closing" and state.get("stop_id"):
+        return _await_stop(state["run"], state["stop_id"])
+    request_id = uuid.uuid4().hex
+    write_json(CONTROL, {"run": state["run"], "command": name, "id": request_id})
     host_log.info(f"Requested {name} for game PID {state['game_pid']}")
+    if name == "stop" and state.get("save_stop") and state["phase"] == "monitoring":
+        return _await_stop(state["run"], request_id)
     return 0
 
 
@@ -823,6 +856,34 @@ class _TitleTrial:
         self.publish()
 
 
+def _save_and_finish(game, run, notify):
+    """Save via the local game. A timed out save must never fall through to a kill."""
+    if game.stop_run != run or not game.stop_terrain:
+        raise RuntimeError("This launch has no verified terrain source.")
+    baseline = server_save.stop_snapshot(terrain=game.stop_terrain)
+    game.request_world_save(run)
+    notify("requested")
+    deadline = time.monotonic() + 8
+    while not game.world_save_sent(run):
+        if time.monotonic() >= deadline or game.poll(100) is not None:
+            raise RuntimeError("The game did not acknowledge the autosave request.")
+    host_log.info("Autosave dispatched. Waiting for a fresh save and lobby pair.")
+    notify("verifying")
+    deadline = time.monotonic() + 18
+    while game.poll() is None:
+        result = server_save.confirm_stop_save(baseline, on_verified=lambda: game.finish_saved_world(run))
+        if result is not None:
+            if game.poll() != 0:
+                raise RuntimeError("Saved host exit not confirmed.")
+            host_log.info(f"New world checkpoint verified. Slots={result['slots']} Tiles={result['tiles']}. "
+                          "Ended the supervised game after saving.")
+            return result
+        if time.monotonic() >= deadline:
+            break
+        game.poll(150)
+    raise RuntimeError("No verified fresh save pair. The existing backups have been retained.")
+
+
 def supervise(game, mode, seconds, log, run, renderer, save, *, null_idle=False, coop=None, title_trial=None):
     headless = mode == "headless"
     if headless and renderer != "null" or not headless and renderer != "default" and mode != "probe":
@@ -852,6 +913,9 @@ def supervise(game, mode, seconds, log, run, renderer, save, *, null_idle=False,
         meta["scene_readers"] = scene_readers
         meta["mesh_tick"] = mesh_tick
     persistent_null = headless and callable(getattr(coop,"null_stage",None))
+    can_save_stop = (persistent_null and title_trial is None and save == isolation.SAVE
+                     and meta["project_client"] and getattr(game, "stop_run", None) == run)
+    listener_closed = False
     progress = None
     if persistent_null and os.environ.get("CRIMSON_HOST_STEPS") == "1":
         from tools.world_watch import HostProgress
@@ -896,7 +960,7 @@ def supervise(game, mode, seconds, log, run, renderer, save, *, null_idle=False,
                 elif cmd in ("minimize", "restore") and not private:
                     parked = True  # manual override
                     game.presentation(cmd == "minimize")
-            if coop is not None and not stop:
+            if coop is not None and not stop and not listener_closed:
                 try:
                     meta["coop"] = coop.snapshot()
                 except (OSError, RuntimeError) as exc:
@@ -915,6 +979,8 @@ def supervise(game, mode, seconds, log, run, renderer, save, *, null_idle=False,
             null_seen |= last["graphics"] == "Null"
             verified |= last["loopback_verified"]
             field = last["field"]
+            if can_save_stop and field == "field_bound":
+                meta["save_stop"] = True
             if world_wait and not stop and close_at is None:
                 world_wait.observe(field, now)
             streak = streak + 1 if field == "field_bound" and last["loopback_verified"] else 0
@@ -952,6 +1018,37 @@ def supervise(game, mode, seconds, log, run, renderer, save, *, null_idle=False,
                 if stalled and not stop and close_at is None and not (seconds and now - start >= seconds):
                     title_trial.request()
                     stop = True
+            if stop and close_at is None and can_save_stop and (seen_actor or field in ("field_bound","transition")):
+                meta["stop_id"] = last_request or uuid.uuid4().hex
+                def notify(step):
+                    meta["stop_result"] = step
+                    emit("closing", **last)
+                try:
+                    if (field != "field_bound" or last["graphics"] != "Null" or not last["loopback_verified"]
+                            or last["display"] != "private_desktop"):
+                        raise RuntimeError("The world is still loading or changing scenes.")
+                    if progress is not None:
+                        progress.close()
+                        progress = None
+                    notify("draining")
+                    if not listener_closed:
+                        coop.close()
+                        listener_closed = True
+                        meta["coop"] = {"stopped": True}
+                    host_log.info("Requesting a game autosave before shutdown.")
+                    _save_and_finish(game, run, notify)
+                    meta["stop_result"] = "saved"
+                    close_at = now
+                    break
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+                    game.cancel_world_save()
+                    meta["stop_result"] = "failed"
+                    host_log.error(f"Save and stop failed: {exc} No unverified termination. "
+                                   "Keep this window open and retry Stop.cmd.")
+                    stop = False
+                    emit("monitoring", **last)
+                    game.poll(500)
+                    continue
             if stop or seconds and now - start >= seconds:
                 if close_at is None:
                     close_at = now
@@ -1158,6 +1255,8 @@ def _launch_game(mode, seconds, renderer, coop, null_idle, owner, *, project_cli
                     **({"title_trial": True} if title_test else {}))
         handles.callback(game.close)
         game.project_null = project_client
+        game.stop_terrain = (Path(env["CRIMSON_NULL_TERRAIN"])
+                             if persistent_null and env.get("CRIMSON_NULL_TERRAIN") else None)
         game.scene_readers = scene_readers
         game.mesh_tick = mesh_tick
         timed_out = False

@@ -1,5 +1,7 @@
 """Single launcher ownership and local checkpoints of the project's 4090 save tree."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
@@ -7,8 +9,10 @@ import re
 import shutil
 import stat
 import tempfile
+import time
 
 import isolation
+from tools import deploy_world4090 as worlds
 
 
 def _layout():
@@ -111,11 +115,205 @@ def _checkpoint(source, backups):
     return dict(version=version, slots=slots, created=created)
 
 
+# A stop save is a distinct operation from the offline checkpoint command.
+# Only the launcher thread holding this project's lifetime lock may confirm it.
+_current = ContextVar("server_save_owner", default=None)
+
+
+@dataclass(repr=False)
+class _StopBaseline:
+    owner: object
+    terrain: Path
+    tiles: str
+    pairs: dict
+    started_ns: int
+    candidate: str | None = None
+    since: float = 0.0
+    consumed: bool = False
+
+
+def _stop_owner():
+    holder = _current.get()
+    if holder is None or holder._null or holder._lock.closed:
+        raise RuntimeError("A locked project world is required")
+    data, _ = _layout()
+    lock = data / "server-save.lock"
+    _directory(data)
+    isolation.check_entry(lock)
+    if data != holder._data or not os.path.samestat(lock.stat(), os.fstat(holder._lock.fileno())):
+        raise RuntimeError("Server save lock changed")
+    return holder
+
+
+def _stop_inventory():
+    # Reuse the deployment limits, path whitelist, numeric account/slot rules
+    # and pair validation. Incomplete saves must not create a new checkpoint.
+    entries = worlds._inventory(isolation.SAVE, "save")
+    version, slots = worlds._version(entries)
+    pairs = {}
+    for name, (stamp, payload) in entries.items():
+        if name.lower().endswith(("/save.save", "/lobby.save")):
+            slot, leaf = name.rsplit("/", 1)
+            pairs.setdefault(slot, {})[leaf.lower()] = stamp, hashlib.sha256(payload).digest()
+    return version, slots, pairs
+
+
+def _stop_tiles(terrain):
+    entries = worlds._inventory(terrain, "tiles")
+    if len(entries) != 50:
+        raise RuntimeError("Incomplete startup terrain")
+    return entries
+
+
+def _stop_file_time(data):
+    # NTFS timestamps can lag the high-resolution wall clock by a tick.
+    # Compare the new pair with a fresh file on the same volume. The marker
+    # lives outside the world inventory and is deleted on close.
+    with tempfile.TemporaryFile(dir=data, prefix=".save-request-") as marker:
+        stat = os.fstat(marker.fileno())
+        if stat.st_dev != isolation.SAVE.stat().st_dev or stat.st_mtime_ns <= 0:
+            raise RuntimeError("Unexpected host volume or file clock")
+        return stat.st_mtime_ns
+
+
+def stop_snapshot(*, terrain):
+    """Capture the pre-request slots and the exact cache used to start the host."""
+    try:
+        holder = _stop_owner()
+        terrain = Path(terrain)
+        version, _, pairs = _stop_inventory()
+        expected = holder._startup_version or version
+        if terrain != isolation.ROOT / worlds._TERRAIN / expected:
+            raise RuntimeError("Wrong startup terrain")
+        tiles = worlds._terrain_digest(_stop_tiles(terrain))
+        return _StopBaseline(holder, terrain, tiles, pairs, _stop_file_time(holder._data))
+    except (OSError, RuntimeError, TypeError, ValueError):
+        raise RuntimeError("Cannot capture the locked world or its startup terrain.") from None
+
+
+def _fresh_slots(baseline, pairs):
+    if not baseline.pairs.keys() <= pairs.keys():
+        return []
+    fresh = []
+    for slot, files in pairs.items():
+        old = baseline.pairs.get(slot, {})
+        if old and all(files[k][1] == old[k][1] for k in files):
+            continue  # Duplicate content, including timestamp-only writes.
+        # A rotating save may create an additional slot. Account changes,
+        # mixed old/new pairs, and files predating this request are unsafe.
+        if any(stamp < baseline.started_ns or (k in old and
+               (stamp <= old[k][0] or digest == old[k][1]))
+               for k, (stamp, digest) in files.items()):
+            return []
+        fresh.append(Path(slot).relative_to("save"))
+    return fresh
+
+
+@contextmanager
+def _hold_pairs(source, slots):
+    # Deny writes and replacement for the duration of the final reread and
+    # callback. An existing writer prevents acquisition without blocking.
+    import ctypes
+    from ctypes import wintypes as w
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = api.CreateFileW
+    create.argtypes = (w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE)
+    create.restype = w.HANDLE
+    api.CloseHandle.argtypes = (w.HANDLE,)
+    api.CloseHandle.restype = w.BOOL
+    with ExitStack() as stack:
+        for relative in slots:
+            _directory(source / relative)
+            for leaf in ("save.save", "lobby.save"):
+                file = source / relative / leaf
+                isolation.check_entry(file)
+                # GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, OPEN_REPARSE_POINT
+                handle = create(str(file), 0x80000000, 1, None, 3, 0x00200000, None)
+                if handle == w.HANDLE(-1).value:
+                    yield False
+                    return
+                stack.callback(api.CloseHandle, handle)
+        yield True
+
+
+def _install_stop_tiles(baseline, version):
+    tiles = _stop_tiles(baseline.terrain)
+    if worlds._terrain_digest(tiles) != baseline.tiles:
+        raise RuntimeError("Startup terrain changed")
+    parent = baseline.terrain.parent
+    target = parent / version
+    if not os.path.lexists(target):
+        with tempfile.TemporaryDirectory(prefix=".stop-", dir=parent) as folder:
+            stage = Path(folder)
+            _directory(stage)
+            for name, (stamp, data) in tiles.items():
+                out = stage / Path(name).name
+                with out.open("xb") as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.utime(out, ns=(stamp, stamp))
+            if _stop_tiles(stage) != tiles:
+                raise RuntimeError("Terrain copy did not verify")
+            stage.rename(target)  # On Windows an existing cache is never replaced.
+    if worlds._terrain_digest(_stop_tiles(target)) != baseline.tiles:
+        raise RuntimeError("Conflicting terrain cache")
+
+
+def confirm_stop_save(baseline, *, on_verified=None):
+    """Poll after a native save request. None means keep the original game running.
+
+    A stable pair must also survive an independent read of the backup and
+    collision cache. No save paths, account names or data leave this function.
+    """
+    try:
+        if (not isinstance(baseline, _StopBaseline) or baseline.consumed
+                or baseline.owner is not _stop_owner()):
+            raise RuntimeError("Mismatched host run")
+        try:
+            version, slots, pairs = _stop_inventory()
+            fresh = _fresh_slots(baseline, pairs)
+            if not fresh:
+                baseline.candidate = None
+                return None
+            with _hold_pairs(isolation.SAVE, fresh) as held:
+                if not held:
+                    baseline.candidate = None
+                    return None
+        except (OSError, RuntimeError, ValueError):
+            baseline.candidate = None
+            return None
+        now = time.monotonic()
+        if baseline.candidate != version:
+            baseline.candidate, baseline.since = version, now
+            return None
+        if now - baseline.since < 0.5:
+            return None
+        result = baseline.owner.checkpoint()
+        backup = isolation.DATA / "SaveBackups" / version
+        if (result["version"] != version or result["slots"] != slots or
+                _snapshot(backup)[:2] != (version, slots)):
+            raise RuntimeError("Stop checkpoint did not verify")
+        _install_stop_tiles(baseline, version)
+        with _hold_pairs(isolation.SAVE, fresh) as held:
+            if not held or _stop_inventory() != (version, slots, pairs):
+                baseline.candidate = None
+                return None
+            if on_verified is not None:
+                baseline.consumed = True
+                if on_verified() is False:
+                    raise RuntimeError("Child exit not confirmed")
+        return dict(result, tiles=50)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        raise RuntimeError("Cannot confirm the stop backup or terrain. Keep the game running.") from None
+
+
 class _Owner:
     def __init__(self, lock, data):
         self._lock = lock
         self._data = data
         self._null = False
+        self._startup_version = None
 
     def prepare_null(self):
         """Seed a persistent, independent world once, while holding the save lock."""
@@ -152,7 +350,7 @@ class _Owner:
         return env, target
 
     def checkpoint(self):
-        """Call only before launching or after the game has fully exited."""
+        """For offline checkpoints or a verified, quiescent stop-save interval."""
         if self._lock.closed:
             raise RuntimeError("Server save ownership has ended")
         try:
@@ -168,7 +366,10 @@ class _Owner:
                 base = data / "NullHost"
                 return _checkpoint(base / "Profile" / source.relative_to(isolation.PROFILE),
                                    base / "SaveBackups")
-            return _checkpoint(source, data / "SaveBackups")
+            result = _checkpoint(source, data / "SaveBackups")
+            if self._startup_version is None:
+                self._startup_version = result["version"]
+            return result
         except (OSError, RuntimeError, ValueError):
             # Filesystem errors can contain private account paths.
             raise RuntimeError("Server save checkpoint failed. Check storage, links and save stability.") from None
@@ -199,4 +400,9 @@ def owner():
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except (OSError, RuntimeError):
             raise RuntimeError("Server save is already in use or cannot be locked.") from None
-        yield _Owner(lock, data)
+        holder = _Owner(lock, data)
+        token = _current.set(holder)
+        try:
+            yield holder
+        finally:
+            _current.reset(token)

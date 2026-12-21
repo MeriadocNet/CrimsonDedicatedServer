@@ -33,6 +33,8 @@ def transform_link(net):
     api = once(api, "    uint32_t announced_generation_ = 0;", """    std::vector<uint8_t> peer_look_;
     bool look_pending_=false;
     uint32_t announced_generation_ = 0;""")
+    api = once(api, "    uint32_t pin_ms_ = 0;", """    uint32_t pin_ms_ = 0;
+    uint32_t pin_visible_ms_ = 0;""")
     header.write_text(api, "utf-8")
     path = net / "coop.cpp"
     code = path.read_text("utf-8")
@@ -127,12 +129,17 @@ def transform_link(net):
     # still a player and must send their character, irrespective of role.
     code = once(code, "    } else if (last_remote_states_ && now_ms - last_remote_ms_ < 2000) {",
                 "    } else if ((!multi() || peer_slot_ != 0) && last_remote_states_ && now_ms - last_remote_ms_ < 2000) {")
-    # pin_wanted_ms_ is the last *position* sample time on player links.
-    # A chat/event packet must not keep a stale target alive.
+    # Consume this frame's position count before applying the silence deadline.
+    # Keep the regular pin path at its original call site.
+    code = once(code, "    update_map_pin(connected, now_ms);",
+                "    if (!player_pair()) update_map_pin(connected, now_ms);")
     code = once(code,"        last_remote_states_ = session_.stats().remote_states;", """        last_remote_states_ = session_.stats().remote_states;
         if (player_pair()) pin_wanted_ms_ = now_ms;""")
+    code = once(code, "    if (puppet_spawned() && now_ms - last_remote_ms_ > kRemoteSilenceMs) {",
+                """    if (player_pair()) update_map_pin(connected, now_ms);
+    if (puppet_spawned() && now_ms - last_remote_ms_ > kRemoteSilenceMs) {""")
     code = once(code,"        last_remote_states_ = 0;", """        last_remote_states_ = 0;
-        pin_owner_ = pin_ms_ = pin_wanted_ms_ = 0;""")
+        pin_owner_ = pin_ms_ = pin_wanted_ms_ = pin_visible_ms_ = 0;""")
     code = once(code,"    if (!map_pin_ || !g_ready) return;", """    if (!map_pin_ || !g_ready) return;
     if (player_pair()) {
         // Native tracking supplies the edge bearing and range. Keep the
@@ -148,11 +155,15 @@ def transform_link(net):
                    (p.x!=0 || p.y!=0 || p.z!=0);
         };
         const bool ready=owner && state && valid(state->pos);
-        if (pin_owner_ && (!ready || pin_owner_!=owner)) {
+        // Missing actor reads are transient. Respect explicit hide, loading,
+        // peer departure, a changed owner and the network deadline immediately.
+        if (pin_owner_ && (!visible || (owner && owner!=pin_owner_) ||
+                           (!ready && now_ms-pin_visible_ms_>=1200))) {
             puppet_map_pin(pin_owner_,std::nullopt);
             pin_owner_=0;
         }
         if (!ready) return;
+        pin_visible_ms_=now_ms;
         auto target=state->pos;
         auto squared=[](const proto::Vec3& a,const proto::Vec3& b) {
             const float x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;
@@ -162,10 +173,12 @@ def transform_link(net):
             squared(*actor,target)<=4.f) target=*actor;
         const auto age=now_ms-pin_ms_;
         const auto delta=squared(pin_pos_,target);
-        // Keep removal + creation together. Bound UI churn for 15 peers.
-        if (pin_owner_ && age<10000 && (delta<0.25f || (delta<2500.f && age<500))) return;
+        // The native UI accepts a new position for the same tracking ID.
+        // Reassert it after a HUD rebuild, which can replay the first position.
+        // Never destroy a live icon to move or refresh it.
+        if (pin_owner_ && age<1000 && (delta<0.25f || (delta<2500.f && age<500))) return;
         if (!pin_owner_) log::info("Native party tracker enabled for slot {}",peer_slot_);
-        puppet_map_pin(owner,target,pin_owner_!=0);
+        puppet_map_pin(owner,target,/*replace=*/false);
         pin_owner_=owner;
         pin_pos_=target;
         pin_ms_=now_ms;
@@ -365,6 +378,55 @@ extern "C" __declspec(dllexport) uint64_t cdmp_take_camp_donation(unsigned linke
     path.write_text(code, "utf-8")
 
 
+def host_autosave(net):
+    # build.ps1 labels the host before running prepare.py. Keep this feature
+    # entirely out of the Steam client, observer and test builds.
+    if not (net / "coop.cpp").read_text("utf-8").startswith("// CrimsonCoop Host changes,"):
+        return
+    path = net / "troc_sniffer.cpp"
+    code = '#define CRIMSON_HOST_SAVE 1\n' + path.read_text("utf-8")
+    code = once(code, "exploration::ExitSave exit_save;", """exploration::ExitSave exit_save;
+exploration::HostSave host_save;""")
+    code = once(code, "        exit_save.loading();", """        exit_save.loading();
+        host_save.begin(static_cast<uint32_t>(ctx.r8));""")
+    code = once(code, "        if (exit_save_enabled && exit_save.arm(exit_session.load()))", """        host_save.loaded();
+        if (exit_save_enabled && exit_save.arm(exit_session.load()))""")
+    code = once(code, "        if (g_ret_stub && g_injection_enabled) {", """        if (g_injection_enabled && name_for(exit_save.opcode)=="SaveAutoReq" &&
+            name_for(kOpGameLoadingStartReq)=="GameLoadingStartReq" &&
+            name_for(kOpLoadingCompleteAck)=="LoadingCompleteAck" && host_save.connect())
+            log::info("Host save: local autosave channel ready");
+        if (g_ret_stub && g_injection_enabled) {""")
+    code = once(code, "    if (!g_post_fn || !TryAcquireSRWLockExclusive(&g_c2s_lock)) return;", """    // This is the same local dispatch used for Steam logout saves. The
+    // original packet established a live session, channel and flags.
+    if (g_post_fn && host_save.claim(static_cast<uint32_t>(ctx.r8),GetTickCount64())) {
+        auto args=g_post_args[exit_save.opcode].load();
+        if (!args) args=g_post_args[off::kOpMoveActorReq].load();
+        if (!args) args=g_post_args[kOpGameLoadingStartReq].load();
+        if (!args) args=packed;
+        auto packet=exit_save.request;
+        t_posting=true;
+        const bool posted=guarded_post(reinterpret_cast<void*>(ctx.rcx),static_cast<uint32_t>(ctx.r8),
+            packet.data(),static_cast<uint16_t>(packet.size()),static_cast<uint8_t>(args),
+            static_cast<uint16_t>(args>>8));
+        t_posting=false;
+        if (posted && host_save.acknowledge())
+            log::info("Host save: SaveAutoReq dispatched, waiting for disk confirmation");
+        else log::warn("Host save: dispatch or notification failed");
+    }
+    if (!g_post_fn || !TryAcquireSRWLockExclusive(&g_c2s_lock)) return;""")
+    code = once(code, "bool sniffer_world_loading() { return world_loading(); }", """bool sniffer_world_loading() { return world_loading(); }
+void host_save_sample(bool actor) {
+    host_save.sample(actor && !world_loading(),GetTickCount64());
+}""")
+    path.write_text(code, "utf-8")
+    header = net / "troc_sniffer.h"
+    header.write_text(once(header.read_text("utf-8"), "bool sniffer_world_loading();",
+        "bool sniffer_world_loading();\nvoid host_save_sample(bool actor);"), "utf-8")
+    loop = net.parent / "mesh_loop.inl"
+    loop.write_text(once(loop.read_text("utf-8"), "            state = local.sample(now);",
+        "            state = local.sample(now);\n            if (host) net::host_save_sample(state.has_value());"), "utf-8")
+
+
 def apply(root):
     root = Path(root).resolve(strict=True)
     mod = root / "src/mod"
@@ -376,6 +438,7 @@ def apply(root):
     import combat
     combat.apply(root)
     exploration(net)
+    host_autosave(net)
     # The upstream diagnostic queries every known actor on the networking thread
     # every 30 s. Keep zone decisions, skip only the optional rejection report.
     file = net / "enemy_relay.cpp"

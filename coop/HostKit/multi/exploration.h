@@ -6,6 +6,10 @@
 #include <cstring>
 #include <span>
 #include <string_view>
+#if defined(CRIMSON_HOST_SAVE)
+#include <windows.h>
+#include <string>
+#endif
 
 namespace cdmp::exploration {
 // 4090 R5. A complete local HUD baseline is diagnostic only. Never credit
@@ -156,7 +160,7 @@ constexpr bool mission(unsigned kind,std::string_view name) {
     return kind==4 && name.ends_with("Req") &&
         (name.find("Quest")!=name.npos || name.find("Mission")!=name.npos);
 }
-// Only the local Steam guest has a supervised, isolated save directory.
+// Logout-triggered autosaves are restricted to the local Steam guest.
 struct ExitSave {
     static constexpr uint16_t opcode=3110;
     static constexpr std::array<uint8_t,3> logout{0xd1,7,0xff};
@@ -178,6 +182,78 @@ struct ExitSave {
         return message==logout && state.compare_exchange_strong(expected,sent);
     }
 };
+#if defined(CRIMSON_HOST_SAVE)
+// Only the dedicated host build includes this channel. The launcher owns
+// both auto-reset events and checks the new checkpoint on disk separately.
+class HostSave {
+    HANDLE request_=nullptr, sent_=nullptr;
+    static constexpr uint64_t unloaded=1ull<<32, loading=2ull<<32, pending=4ull<<32;
+    std::atomic<uint64_t> state_{unloaded}, expires_{0}, actor_until_{0};
+
+    template<size_t N> static bool setting(const wchar_t* name,const wchar_t (&value)[N]) noexcept {
+        wchar_t text[N]{};
+        return GetEnvironmentVariableW(name,text,N)==N-1 && std::wstring_view(text)==value;
+    }
+public:
+    ~HostSave() {
+        if (request_) CloseHandle(request_);
+        if (sent_) CloseHandle(sent_);
+    }
+    bool connect() {
+        wchar_t run[33]{};
+        if (request_ || !setting(L"CRIMSON_WORLD_ROLE",L"host") ||
+            !setting(L"CRIMSON_MESH",L"3") || !setting(L"CRIMSON_HIDE_HOST",L"1") ||
+            !setting(L"CRIMSON_RENDER",L"null") ||
+            GetEnvironmentVariableW(L"CRIMSON_STEAM_MOD",nullptr,0) ||
+            GetEnvironmentVariableW(L"CRIMSON_WORLD_RUN",run,33)!=32 ||
+            std::wstring_view(run).find_first_not_of(L"0123456789abcdef")!=std::wstring_view::npos) return false;
+        auto request=std::wstring(L"Local\\CrimsonHost4090-Save-")+run;
+        auto sent=std::wstring(L"Local\\CrimsonHost4090-Sent-")+run;
+        request_=OpenEventW(SYNCHRONIZE,FALSE,request.c_str());
+        if (!request_) return false;
+        sent_=OpenEventW(EVENT_MODIFY_STATE,FALSE,sent.c_str());
+        if (!sent_) { CloseHandle(request_); request_=nullptr; return false; }
+        return true;
+    }
+    void begin(uint32_t session) noexcept {
+        state_.store(loading|session);
+        actor_until_.store(0);
+    }
+    void loaded() noexcept {
+        auto state=state_.load();
+        if (state&loading) state_.compare_exchange_strong(state, state&~loading);
+    }
+    // The existing local player reader runs even when no guests are present.
+    // Never hold a save request across a lost actor or a world transition.
+    void sample(bool valid, uint64_t now) noexcept {
+        if (!request_) return;
+        const bool requested=WaitForSingleObject(request_,0)==WAIT_OBJECT_0;
+        auto state=state_.load();
+        if (!valid || state&(loading|unloaded)) {
+            actor_until_.store(0);
+            if (state&pending) state_.compare_exchange_strong(state,state&~pending);
+            return;
+        }
+        actor_until_.store(now+1000);
+        if ((state&pending) && now>expires_.load()) {
+            const auto armed=state&~pending;
+            if (!state_.compare_exchange_strong(state,armed)) return;
+            state=armed;
+        }
+        if (requested && !(state&pending)) {
+            expires_.store(now+3000);
+            state_.compare_exchange_strong(state,state|pending);
+        }
+    }
+    // Claim on the game's current local dispatch thread, never the sampler.
+    bool claim(uint32_t session,uint64_t now) noexcept {
+        uint64_t expected=pending|session;
+        return state_.load()==expected && now<=expires_.load() && now<=actor_until_.load() &&
+               state_.compare_exchange_strong(expected,session);
+    }
+    bool acknowledge() const noexcept { return sent_ && SetEvent(sent_); }
+};
+#endif
 struct Policy {
     std::array<bool,65536> blocked{};
     unsigned count{};

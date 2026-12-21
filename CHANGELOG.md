@@ -1,3 +1,19 @@
+## v0.2.2-4090 · 保存后停服 / Save before shutdown
+
+**下载** [NewWorld 完整包](https://github.com/MeriadocNet/CrimsonDedicatedServer/releases/download/v0.2.2-4090/CrimsonDedicatedServer-0.2.2-4090-NewWorld.zip)。文件名沿用 0.2.2，请用本次发布页的 SHA-256 核对。旧版 `Update.zip` 只更新大厅。升级前停服并备份完整部署，在独立目录配置新版，保留原世界、玩家数据与证书。
+
+- 先让玩家正常退出并完成角色回传。4090 专用 Null 主机进入世界后，运行 `Stop.cmd` 会关闭联机监听，请求游戏自动保存世界。确认同一槽的新 `save.save` 和 `lobby.save` 均已写完，核验备份和地形后，启动器立即结束本次游戏进程。
+- 如果无法确认保存，启动器保留游戏进程。保留启动窗口，查看日志并重试 `Stop.cmd`。联机监听可能已关闭。尚未进入世界或正在使用诊断模式时，仍按原方式请求正常退出。
+- 已通过 Windows 本机和 VPS 离线模拟测试。真实游戏停服待验证。发行包不含游戏、DLC 或存档。
+
+### English
+
+Download the [full NewWorld kit](https://github.com/MeriadocNet/CrimsonDedicatedServer/releases/download/v0.2.2-4090/CrimsonDedicatedServer-0.2.2-4090-NewWorld.zip). The filename is unchanged. Check the SHA-256 on this release. The legacy update ZIP covers only the lobby. Stop the old host, back up the entire deployment and set up the new kit in a separate directory. Preserve the original world, player data and certificates.
+
+- Let players exit and finish uploading their characters. Once the dedicated 4090 Null host has loaded the world, `Stop.cmd` closes the listener and requests a world autosave. After verifying both fresh files in one slot, the backup and the terrain cache, the launcher immediately ends its own game process.
+- If the save cannot be confirmed, keep the launcher open, check the logs and retry `Stop.cmd`. The game stays open and the listener may already be closed. Diagnostic and pre-world launches retain the normal shutdown path.
+- Offline simulations passed on local Windows and a VPS. A live in-game shutdown test is pending. No retail game, DLC or saves are included.
+
 ## v0.2.2-4090 · 新世界与 Null 兼容性更新 / NewWorld and Null rendering
 
 **新服**　下载 `CrimsonDedicatedServer-0.2.2-4090-NewWorld.zip`，解压到独立目录。它同时支持以下两种启动方式。详细的存档和地形要求见 [README](README.md)。

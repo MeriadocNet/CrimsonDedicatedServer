@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import time
 import uuid
+import re
 
 from isolation import EXE, MOD_EXE
 
@@ -33,6 +34,9 @@ window_property = bind(u, "SetPropW", B, H, S, H)
 WINDOW_CALLBACK = c.WINFUNCTYPE(B, H, w.LPARAM)
 enum_windows = bind(u, "EnumDesktopWindows", B, H, WINDOW_CALLBACK, w.LPARAM)
 wait_for = bind(k, "WaitForSingleObject", D, H, D)
+create_event = bind(k, "CreateEventW", H, P, B, B, S)
+set_event = bind(k, "SetEvent", B, H)
+reset_event = bind(k, "ResetEvent", B, H)
 process_exit_code = bind(k, "GetExitCodeProcess", B, H, P)
 process_id = bind(k, "GetProcessId", D, H)
 process_image = bind(k, "QueryFullProcessImageNameW", B, H, D, w.LPWSTR, c.POINTER(D))
@@ -101,6 +105,8 @@ class Game:
         check_processes()
         exe = MOD_EXE if trial else EXE
         self.desktop, self.handle, self.base = None, None, None
+        self._save_events = {}
+        self._stop_child = self._stop_ack = self.stop_run = None
         start, info = Startup(), ProcessInfo()
         self.null_title = (not interactive and not trial and env.get("CRIMSON_NULL_TITLE_TICK") == "1"
                            and env.get("CRIMSON_NULL_PROJECT_EXE") == str(EXE)
@@ -112,6 +118,24 @@ class Game:
             if not self.desktop:
                 raise c.WinError(c.get_last_error())
             start.desktop = name
+        run = env.get("CRIMSON_WORLD_RUN", "")
+        if (self.null_title and self.desktop and not title_trial
+                and env.get("CRIMSON_MESH") == "3" and env.get("CRIMSON_HIDE_HOST") == "1"
+                and env.get("CRIMSON_WORLD_ROLE") == "host" and re.fullmatch("[0-9a-f]{32}", run)):
+            try:
+                for kind in ("Save", "Sent"):
+                    c.set_last_error(0)
+                    event = create_event(None, False, False, "Local\\CrimsonHost4090-" + kind + "-" + run)
+                    err = c.get_last_error()
+                    if not event:
+                        raise c.WinError(err)
+                    self._save_events[kind] = event
+                    if err == 183:  # ERROR_ALREADY_EXISTS
+                        raise RuntimeError("Save event for this world already exists.")
+                self.stop_run = run
+            except BaseException:
+                self.close()
+                raise
         cmd = c.create_unicode_buffer(subprocess.list2cmdline([str(exe), "PlatformServiceType=Steam"]))
         block = c.create_unicode_buffer("".join(
             f"{key}={env[key]}\0" for key in sorted(env, key=str.upper)) + "\0")
@@ -122,6 +146,8 @@ class Game:
             self.close()
             raise error
         self.handle, self.pid = info.process, info.pid
+        if self.stop_run:
+            self._stop_child = (self.handle, self.pid, exe, self.desktop, self.stop_run)
         # Only the original CreateProcessW handle is eligible. Never reopen by PID.
         self._trial_child = ((self.handle, self.pid, exe, self.desktop)
                              if title_trial and self.null_title and self.desktop else None)
@@ -129,6 +155,10 @@ class Game:
         handle_close(info.thread)
 
     def close(self):
+        for event in getattr(self, "_save_events", {}).values():
+            handle_close(event)
+        self._save_events = {}
+        self._stop_child = self._stop_ack = self.stop_run = None
         if self.handle:
             handle_close(self.handle)
             self.handle = None
@@ -206,6 +236,50 @@ class Game:
                         if getattr(self, "_trial_child", None) and self._trial_close is None:
                             self._trial_close = time.monotonic()
         return posted
+
+    def _owned_world(self, run):
+        # Never look up or re-open a game using a PID read from disk.
+        if (not self.null_title or not self.project_null or not self.handle or not self.desktop
+                or not run or self.stop_run != run or self._trial_child is not None
+                or self._stop_child != (self.handle, self.pid, EXE, self.desktop, run)
+                or self.poll() is not None or process_id(self.handle) != self.pid):
+            return False
+        image = c.create_unicode_buffer(32768)
+        size = D(len(image))
+        return (bool(process_image(self.handle, 0, image, c.byref(size))) and Path(image.value) == EXE
+                and self.presentation() == "private_desktop" and self.poll() is None)
+
+    def request_world_save(self, run):
+        self._stop_ack = None
+        if not self._owned_world(run):
+            raise RuntimeError("Not the supervised Null world.")
+        if not reset_event(self._save_events["Sent"]) or not set_event(self._save_events["Save"]):
+            raise c.WinError(c.get_last_error())
+
+    def world_save_sent(self, run):
+        if self.stop_run != run or not self._stop_child:
+            return False
+        value = wait_for(self._save_events["Sent"], 0)
+        if value == 258:
+            return False
+        if value != 0:
+            raise c.WinError(c.get_last_error())
+        self._stop_ack = self._stop_child
+        return True
+
+    def cancel_world_save(self):
+        self._stop_ack = None
+        if self._save_events:
+            reset_event(self._save_events["Save"])
+
+    def finish_saved_world(self, run):
+        """Invoked only under the verified on-disk checkpoint's write guards."""
+        if not self._stop_ack or self._stop_ack != self._stop_child or not self._owned_world(run):
+            raise RuntimeError("Refusing to end an unverified game process.")
+        self._stop_ack = None
+        if not terminate_process(self.handle, 0):
+            raise c.WinError(c.get_last_error())
+        return self.poll(5000) == 0
 
     def end_stalled_title(self):
         """Last resort for the launcher's explicitly monitored title-only trial."""

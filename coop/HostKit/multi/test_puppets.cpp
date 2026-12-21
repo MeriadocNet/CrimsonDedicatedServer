@@ -96,7 +96,7 @@ struct Fixture {
     struct Loading {bool value=false; bool peer_loading() const {return value;}} peer_load_;
     unsigned peer_slot_=3;
     bool local_in_world_=true,hidden=false,loading=false;
-    unsigned last_remote_states_=1,pin_wanted_ms_=100,pin_ms_=0,pin_owner_=0,owner=0xA0100001;
+    unsigned last_remote_states_=1,pin_wanted_ms_=100,pin_ms_=0,pin_owner_=0,owner=0xA0100001,pin_visible_ms_=0;
     proto::Vec3 pin_pos_{};
     std::optional<proto::Vec3> actor;
     bool player_pair()const{return peer_slot_!=0;}
@@ -126,17 +126,46 @@ void test(){
     f.tick(200);
     assert(g_queue.empty());
     f.tick(610);
-    assert(g_queue.size()==2 && g_queue.front().packet[17]==1 && g_queue.back().packet[10]==1);
-    g_queue.clear();
+    auto update=[&]{
+        assert(g_queue.size()==1);
+        const auto& next=g_queue.front().packet;
+        assert(next.size()==33 && next[0]==p[0] && next[1]==p[1] && next[10]==1);
+        assert(cdmp::character_no::rd64(next,11)==cdmp::character_no::rd64(p,11));
+        assert(!std::memcmp(next.data()+19,&f.pin_pos_,12));
+        g_queue.clear();
+    };
+    update();
     f.actor=proto::Vec3{30,2,40};
     f.session_.value->pos={31,2,40};
     f.tick(640);
-    assert(g_queue.size()==2 && f.pin_pos_.x==30);
-    g_queue.clear();
+    assert(f.pin_pos_.x==30);
+    update();
     f.actor.reset(); f.session_.value->pos={5000,2,10000};
     f.tick(660);
-    assert(g_queue.size()==2 && f.pin_pos_.z==10000);
+    assert(f.pin_pos_.z==10000);
+    update();
+    f.owner=0; f.tick(710);
+    f.owner=0xA0100001; f.session_.value->pos.x=NAN; f.tick(860);
+    f.session_.value.reset(); f.tick(950);
+    assert(g_queue.empty() && f.pin_owner_);
+    f.session_.value=Fixture::Sample{{5000,2,10000}};
+    f.tick(1659); assert(g_queue.empty());
+    f.tick(1660); update(); // reopen/rebuild replays the current position
+    f.owner=0; f.tick(2859); assert(g_queue.empty() && f.pin_owner_);
+    f.tick(2860); assert(g_queue.size()==1 && g_queue.front().packet.size()==18 && !f.pin_owner_);
     g_queue.clear();
+    f.owner=0xA0100001; f.tick(3000); update();
+    f.owner=0xA0100002; f.tick(3010);
+    assert(g_queue.size()==2 && g_queue.front().packet.size()==18 && f.pin_owner_==f.owner);
+    g_queue.pop_front(); update();
+    unsigned start=3100;
+    for(auto *flag:{&f.loading,&f.peer_load_.value,&f.hidden}){
+        *flag=true; f.tick(start); f.tick(start+10);
+        assert(!f.pin_owner_ && g_queue.size()==1 && g_queue.front().packet.size()==18);
+        g_queue.clear(); *flag=false;
+        f.tick(start+20); update();
+        start+=30;
+    }
     f.tick(8100);
     assert(!f.pin_owner_ && g_queue.size()==1 && g_queue.front().packet[17]==1);
     g_queue.clear(); f.pin_wanted_ms_=8200;
@@ -150,6 +179,33 @@ void test(){
     assert(g_queue.empty());
     puppet_disconnect_slot();
     assert(g_queue.empty());
+    // Fifteen simultaneous peers, stationary and moving, across tick wrap.
+    std::array<Fixture,15> peers{};
+    for(unsigned frame=0;frame<=1200;++frame) {
+        const unsigned now=0xfffff000u+frame*20;
+        for(unsigned i=0;i<peers.size();++i){
+            auto& peer=peers[i];
+            peer.peer_slot_=i+1;
+            puppet_select_slot(peer.peer_slot_);
+            peer.pin_wanted_ms_=now;
+            peer.session_.value=Fixture::Sample{{100.f+(i%2?0.f:float(frame)/10.f),1.f,10.f}};
+            peer.tick(now);
+            assert(peer.pin_owner_ && g_queue.size()<=1);
+            if(!g_queue.empty()){
+                const auto& packet=g_queue.front().packet;
+                assert(packet.size()==33 && packet[10]==1 && packet[31]==0);
+                assert(cdmp::character_no::rd64(packet,11)==off::kCoopPinId+2*(i+1));
+                g_queue.clear();
+            }
+        }
+    }
+    for(unsigned i=1;i<=peers.size();++i){
+        puppet_select_slot(i);
+        puppet_disconnect_slot();
+        assert(g_queue.size()==1 && g_queue.front().packet.size()==18);
+        g_queue.clear();
+    }
+    puts("PASS 15 live map pins: 24 seconds, no remove on movement, refresh or tick wrap");
     puts("PASS native trace: 12km without actor, near alignment, teleport, unload, expiry, invalid coordinates, disconnect");
 }
 }
@@ -297,9 +353,85 @@ static void overdue_motion() {
     puppet_select_slot(0);
 }
 
+#define CRIMSON_HOST_SAVE 1
 #include "exploration.h"
+static void host_save_channel() {
+    using cdmp::exploration::HostSave;
+    wchar_t run[33]{};
+    swprintf_s(run,L"%016llx%016llx",static_cast<unsigned long long>(GetCurrentProcessId()),
+               static_cast<unsigned long long>(GetTickCount64()));
+    const auto prefix=std::wstring(L"Local\\CrimsonHost4090-");
+    assert(SetEnvironmentVariableW(L"CRIMSON_MESH",L"3"));
+    assert(SetEnvironmentVariableW(L"CRIMSON_HIDE_HOST",L"1"));
+    assert(SetEnvironmentVariableW(L"CRIMSON_WORLD_ROLE",L"host"));
+    assert(SetEnvironmentVariableW(L"CRIMSON_RENDER",L"null"));
+    assert(SetEnvironmentVariableW(L"CRIMSON_WORLD_RUN",run));
+    SetEnvironmentVariableW(L"CRIMSON_STEAM_MOD",nullptr);
+    assert(!HostSave{}.connect());
+    const HANDLE ask=CreateEventW(nullptr,FALSE,FALSE,(prefix+L"Save-"+run).c_str());
+    assert(ask && GetLastError()!=ERROR_ALREADY_EXISTS && !HostSave{}.connect());
+    const HANDLE ack=CreateEventW(nullptr,FALSE,FALSE,(prefix+L"Sent-"+run).c_str());
+    assert(ack && GetLastError()!=ERROR_ALREADY_EXISTS);
+    auto reject=[](const wchar_t* name,const wchar_t* invalid,const wchar_t* valid) {
+        assert(SetEnvironmentVariableW(name,invalid));
+        assert(!HostSave{}.connect());
+        assert(SetEnvironmentVariableW(name,valid));
+    };
+    reject(L"CRIMSON_WORLD_ROLE",L"guest",L"host");
+    reject(L"CRIMSON_RENDER",L"d3d12",L"null");
+    reject(L"CRIMSON_MESH",L"4",L"3");
+    reject(L"CRIMSON_HIDE_HOST",L"0",L"1");
+    reject(L"CRIMSON_WORLD_RUN",L"bad-run",run);
+    reject(L"CRIMSON_STEAM_MOD",L"1",nullptr);
+    HostSave gate;
+    assert(gate.connect());
+    auto signal=[&](bool valid,uint64_t now) {
+        assert(SetEvent(ask));
+        gate.sample(valid,now);
+        assert(WaitForSingleObject(ask,0)==WAIT_TIMEOUT);
+    };
+    gate.loaded();
+    signal(true,1);
+    assert(!gate.claim(7,1));
+    gate.begin(7);
+    signal(true,2);
+    gate.loaded();
+    assert(!gate.claim(7,3));
+    signal(false,4);
+    gate.sample(true,5);
+    assert(!gate.claim(7,6));
+    signal(true,7);
+    assert(!gate.claim(8,7));
+    assert(WaitForSingleObject(ack,0)==WAIT_TIMEOUT);
+    std::atomic<unsigned> calls{};
+    auto fire=[&] { if(gate.claim(7,8)) { ++calls; assert(gate.acknowledge()); } };
+    std::thread a(fire),b(fire);
+    a.join(); b.join();
+    assert(calls==1 && !gate.claim(7,9));
+    assert(WaitForSingleObject(ack,0)==WAIT_OBJECT_0 && WaitForSingleObject(ack,0)==WAIT_TIMEOUT);
+    signal(true,10);
+    gate.begin(7);
+    gate.loaded();
+    gate.sample(true,11);
+    assert(!gate.claim(7,12));
+    signal(true,13);
+    assert(!gate.claim(7,1100));
+    gate.sample(true,3050);
+    assert(!gate.claim(7,3051));
+    signal(true,3052);
+    gate.sample(false,3053);
+    assert(!gate.claim(7,3054));
+    signal(true,3055);
+    assert(gate.claim(7,3056) && !gate.claim(7,3056));
+    // A failed dispatch must never leave a notification.
+    assert(WaitForSingleObject(ack,0)==WAIT_TIMEOUT);
+    CloseHandle(ask);
+    CloseHandle(ack);
+    std::puts("PASS hidden Null host autosave gate, scoped events, loaded actor, expiry, reload, one-shot claim");
+}
 static void exploration_policy() {
     using namespace cdmp::exploration;
+    host_save_channel();
     static_assert(ExitSave::allowed(L"3",L"guest",L"1","SaveAutoReq"));
     static_assert(!ExitSave::allowed(L"3",L"host",L"1","SaveAutoReq"));
     static_assert(!ExitSave::allowed(L"3",L"guest",L"","SaveAutoReq"));
@@ -354,6 +486,9 @@ static void check_looks() {
         peer.last_spawn_->user[35]=4;
         peer.receive(msg);
         assert(!peer.look_pending_);
+        peer.last_spawn_->user[35]=6;
+        peer.receive(msg);
+        assert(!peer.look_pending_);
         peer.last_spawn_->user[35]=1;
         peer.receive(msg);
         assert(peer.look_pending_);
@@ -373,29 +508,76 @@ static void check_looks() {
 namespace avatar {
 using Bytes=std::vector<uint8_t>;
 namespace character_no=cdmp::character_no;
+namespace keys=cdmp::net::keys;
 uint32_t u32_at(const Bytes& b,size_t i) {uint32_t x; std::memcpy(&x,b.data()+i,4); return x;}
 #include "party_model.inl"
 void verify(){
     PartySelection s;
-    uint32_t key=0;
-    s.owned=0xb0100003;
-    s.select(4,99056); s.begin(104436);
-    assert(!s.confirm(1,key) && s.confirm(2,key) && key==s.owned);
-    s.select(1,133355); s.begin(138754);
-    assert(s.confirm(1,key) && key==0);
-    s.select(4,0); s.begin(10001); assert(!s.confirm(2,key));
     Bytes u(128); u[0]=9; u[11]=115; u[13]=1; u[35]=1;
     uint32_t actor=0xa0100001, owner=0x90100000;
     for(int i:{3,18,31}) std::memcpy(u.data()+i,&owner,4);
     std::memcpy(u.data()+14,&actor,4);
     for(int i:{23,67}) std::memcpy(u.data()+i,&character_no::kClassic,8);
+    auto owned=[&](uint32_t key,uint8_t child,uint8_t model) {
+        auto record=u;
+        std::memcpy(record.data()+14,&key,4);
+        record[13]=4; record[22]=child; record[35]=model;
+        return record;
+    };
+    constexpr uint32_t dam=0xb0100002,oon=0xb0100004;
+    auto d=owned(dam,1,4),o=owned(oon,3,6);
+    assert(!s.learn(o,owner+1) && !s.learn(owned(actor,3,6),owner));
+    assert(!s.learn(owned(oon,32,6),owner) && !s.learn(owned(oon,3,5),owner));
+    auto bad=o; bad[31]^=1; assert(!s.learn(bad,owner));
+    bad=o; bad[13]=6; assert(!s.learn(bad,owner));
+    assert(s.learn(d,owner) && !s.learn(owned(dam,3,6),owner));
+    assert(!s.learn(owned(oon,1,6),owner) && s.learn(o,owner));
+    assert(!s.generation(0) && s.role()==1);
+    auto r5=s;
+    r5.select(4,99056); r5.begin(104436);
+    assert(!r5.confirm(1,104500) && r5.confirm(2,104510) && r5.model==4);
+    r5.select(1,133355); r5.begin(138754);
+    assert(r5.confirm(1,138800) && r5.model==1);
+    r5.select(4,0); r5.begin(10001); assert(!r5.confirm(2,10002));
+    auto sample=[&](uint64_t t,uint32_t nearest) {
+        return s.observe(actor,t,[&](uint32_t key){return key==nearest ? 0.4f : 120.f;});
+    };
+    s.focus(actor,dam,59994);
+    assert(!s.observe(actor,92000,[](uint32_t){return 0.f;}));
+    assert(!sample(105603,dam) && sample(106604,dam) && s.role()==2);
+    auto change=[&](uint32_t model,uint32_t target,uint64_t start,uint64_t request,uint64_t first,uint64_t second){
+        auto before=s.generation(12);
+        s.select(model,start);
+        assert(!sample(start+1,target));
+        s.begin(request);
+        if (model==6) assert(!s.confirm(2,request+1));
+        assert(!sample(first,target) && sample(second,target));
+        assert(s.model==model && s.member(model).actor==target && s.generation(12)!=before);
+        assert(s.role()==(model==6 ? 3 : 2) && !sample(second+1000,target));
+    };
+    change(6,oon,136258,141653,141786,142794);
+    change(4,dam,167858,173263,173944,174953);
+    change(6,oon,198238,203637,204084,205090);
+    s.select(4,206000); s.begin(206500);
+    assert(!sample(206700,dam) && !sample(206900,oon) && !sample(207100,dam));
+    assert(!sample(217000,dam) && s.model==6);
+    s.select(1,218000); s.begin(219000);
+    assert(!sample(219100,actor) && sample(219300,actor) && s.role()==1);
+    s={}; s.focus(actor,oon,220000);
+    assert(!sample(220100,oon) && !sample(220300,oon) && s.model==1);
     Bytes b{1}; b.insert(b.end(),u.begin(),u.end());
     auto orig=u;
-    b[36]=4; assert(!party_model_copy(u,b,owner,actor) && u==orig);
-    b[36]=1; assert(!party_model_copy(u,b,owner+1,actor));
-    assert(party_model_copy(u,b,owner,actor));
-    assert(u[35]==4 && b[36]==4 && orig[35]==1);
-    puts("PASS R5 selector, ownership, mirrored model and switch back");
+    b[36]=4; assert(!party_model_copy(u,b,owner,actor,6) && u==orig);
+    b[36]=1; assert(!party_model_copy(u,b,owner+1,actor,4));
+    assert(!party_model_copy(u,b,owner,actor,5));
+    for (uint32_t id:{4u,6u}) {
+        auto user=u,body=b;
+        assert(party_model_copy(user,body,owner,actor,id));
+        assert(user[35]==id && body[36]==id && orig[35]==1);
+        user[35]=body[36]=1;
+        assert(user==u && body==b);
+    }
+    puts("PASS Kliff / Damiane / Oongka: owned focus, 4-6-4-6, stale switches, mirrored model and return");
 }
 }
 #include "switch_test.inl"
