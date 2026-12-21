@@ -17,7 +17,8 @@ import time
 import host_log
 
 
-def configuration(*, host: bool, endpoint: str, room: str, nickname: str) -> bytes:
+def configuration(*, host: bool, endpoint: str, room: str, nickname: str,
+                  null_host: bool = False) -> bytes:
     """Public host/guest presets, with a private relay and no diagnostics uploads."""
     if type(host) is not bool:
         raise ValueError("Expected a host or guest role.")
@@ -54,6 +55,10 @@ suppress_respawn_grace_s=60
 suppress_restore=1
 suppress_wait_fight_s=60
 suppress_node_events=0"""
+    # The project Null renderer owns UI time scaling even in an empty world.
+    # Do not let the connection-dependent CDMP handler compete for it.
+    if host and null_host:
+        special += "\nno_menu_pause=0"
     ini = f"""[general]
 player_name={nickname}
 startup_delay_ms=0
@@ -266,8 +271,9 @@ def _cleanup(folder, identity, created, lease):
 def stage(bin_dir: Path, kit: Path, *, host: bool, endpoint: str, room: str, nickname: str,
           host_plugin: bytes | None = None):
     """Temporarily add only verified missing files. Caller must wait for normal exit."""
-    ini = configuration(host=host, endpoint=endpoint, room=room, nickname=nickname)
     folder = _directory(bin_dir)
+    ini = configuration(host=host, endpoint=endpoint, room=room, nickname=nickname,
+                        null_host=host and (folder / "CrimsonRender.asi").is_file())
     identity = _checked(folder, directory=True)
     files = _kit(_directory(kit))
     if host_plugin is not None:

@@ -1,3 +1,21 @@
+## v0.2.2-4090 · 新世界与 Null 兼容性更新 / NewWorld and Null rendering
+
+**新服**　下载 `CrimsonDedicatedServer-0.2.2-4090-NewWorld.zip`，解压到独立目录。它同时支持以下两种启动方式。详细的存档和地形要求见 [README](README.md)。
+
+- **仅本体**　用不依赖 DLC 的自由探索存档，首次运行 `Launch.cmd`，以后运行 `Start.cmd`。
+- **需要 dlc_01**　主机及玩家通过 Steam 安装已获许可的 DLC。可先运行 `Check-DLC.cmd` 完整检查 120 个文件。首次及后续均用 `Start-NewWorld.cmd`。首发的旧 ZIP 缺少这些入口。
+- **修复**　Null 主机初始化标题媒体时不再查询不存在的硬件适配器。角色网格缺少替代缓冲区时使用原始网格。两批地形就绪后，隐藏主机避免界面暂停冻结世界。联机组件与渲染器不再争用同一计时接口。
+- **升级**　旧增量包只更新大厅。请停服备份，在新目录配置新世界。不要把完整包覆盖到现有部署。两套地形各覆盖 50 块，具体范围见 README。包中不含游戏、DLC 或存档。
+
+### English
+
+Extract `CrimsonDedicatedServer-0.2.2-4090-NewWorld.zip` into a fresh folder. See the [README](README.md) for the required saves and terrain coverage.
+
+- **Base game**　Use a free-roam save with no DLC dependency. Run `Launch.cmd` once, then `Start.cmd`.
+- **dlc_01**　Hosts and players need the licensed Steam DLC. Optionally run `Check-DLC.cmd` for all 120 checksums. Use `Start-NewWorld.cmd` for setup and subsequent starts. These commands are in the NewWorld ZIP.
+- **Fixes**　Null rendering declines hardware media initialization without a graphics adapter. Streamed models can fall back to their original geometry. After both terrain batches load, the dedicated host keeps the world running through menu pauses. Only one component manages the host's menu timing.
+- **Migration**　The original update patch only upgrades the lobby. Stop and back up an existing server before preparing a separate deployment. Each terrain set contains 50 tiles for specific locations. Supply your own game, DLC where required, and save.
+
 ## v0.2.2-4090 · 翁卡联机支持 / Oongka support
 
 **Windows x64 · 游戏 1.0.0.4090 · 预发布**

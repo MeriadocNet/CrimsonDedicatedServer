@@ -1,7 +1,6 @@
 // Graphics-only experiment for the project's two verified 4090 copies.
 // Null keeps the CPU update clock independent of presentation.
-// Ultimate ASI Loader calls InitializeASI once at startup. Leave the code,
-// shared interface tables and launch arguments unchanged. Never switch APIs.
+// Ultimate ASI Loader calls InitializeASI once at startup. Never switch APIs.
 #include <windows.h>
 #include <bcrypt.h>
 #include <cmath>
@@ -12,6 +11,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <new>
+#include <safetyhook.hpp>
 
 namespace {
 using u32 = std::uint32_t;
@@ -105,6 +105,7 @@ void attachOnOwner();
 void start(addr device);
 }
 #include "null_draw.inl"
+#include "null_video.inl"
 #include "null_upload.inl"
 
 // The optional PC pipeline warmup queues GPU jobs from pso_to_precompile.xml.
@@ -260,6 +261,8 @@ DWORD WINAPI graphicsStartup(void* arg) {
                         const auto ready = completeNullSamplers(device);
                         note(ready ? "sampler_ready" : "sampler_unavailable", 13, 64);
                         if (ready) {
+                            if (GetEnvironmentVariableW(L"CRIMSON_NULL_PROJECT_EXE",nullptr,0)>1)
+                                note("null_video_adapter",null_video::prepare(device));
                             const bool ok = prepareNullWorkers(device);
                             note(ok ? "metadata_target" : "metadata_unavailable",
                                 at<unsigned char>(image+kShaderTarget+1),

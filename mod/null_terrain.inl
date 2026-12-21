@@ -94,5 +94,6 @@ static void update(addr root,addr tm,addr collision) {
         return;
     }
     note("terrain_geometry_installed",++sent);
+    if (sent==50) InterlockedExchange(&null_video::terrainReady,1);
 }
 }

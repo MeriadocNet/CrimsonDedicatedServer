@@ -113,6 +113,24 @@ def resources():
     return files
 
 
+def world_files():
+    """Only project collision samples, launchers and checksum metadata go into the kit."""
+    for folder in ("Terrain", "Terrain-NewWorld"):
+        terrain = worlds._inventory(ROOT / folder, "tiles")
+        if len(terrain) != 50:
+            raise ValueError(f"Incomplete collision set: {folder}")
+        for name, (_, payload) in terrain.items():
+            yield folder + "/" + name.split("/")[1], payload
+    for name, flags in (("Launch.cmd", b""), ("Start-NewWorld.cmd", b" --dlc"),
+                        ("Check-DLC.cmd", b" --check-dlc")):
+        yield name, command("start").replace(b'deploy.py" start', b'first_host.py"' + flags)
+    for src, dest in (("tools/first_host.py", "first_host.py"), ("tools/dlc-4090.json", "tools/dlc-4090.json"),
+                      ("README.md", "README.md"), ("CHANGELOG.md", "CHANGELOG.md")):
+        path = ROOT / src
+        coop_launch._check_file(path, ROOT)
+        yield dest, path.read_bytes()
+
+
 def build(target, *, verified_null=False):
     coop_launch.verify_gameplay(ROOT, hidden=True)
     files = {}
@@ -133,16 +151,9 @@ def build(target, *, verified_null=False):
 
         for script in SCRIPTS:
             add(script + ".py")
-        add("tools/first_host.py", "first_host.py")
-        add("README.md", "README.md")
-        add("CHANGELOG.md", "CHANGELOG.md")
+        for name, payload in world_files():
+            put(name, payload)
         add("tools/camp-rules.example.json", "camp-rules.example.json")
-        terrain = worlds._inventory(ROOT / "Terrain", "tiles")
-        if len(terrain)!=50:
-            raise ValueError("Missing collision resources")
-        for name, (_, payload) in terrain.items():
-            put("Terrain/" + name.split("/")[1], payload)
-        put("Launch.cmd", command("start").replace(b'deploy.py" start', b'first_host.py"'))
         add("tools/deploy4090.py", "deploy.py")
         add("tools/deploy_world4090.py")
         add("tools/shader_status.py")
@@ -178,7 +189,7 @@ def build(target, *, verified_null=False):
             artifact = ROOT / ".work/title-release/Release/CrimsonRender.asi"
             coop_launch._check_file(artifact, ROOT)
             renderer = artifact.read_bytes()
-            expected = "0f1e79a96cf65295a5cfd49f559d75ec5f425d6deeb9cf7a601ff12baca465da"
+            expected = "28d8c4404e703c2ea5968b697320e9840cc2a8ee63296c996db89232b309a373"
             if digest(renderer) != expected:
                 raise ValueError("Unexpected 4090 Null release binary")
             put("coop/RenderKit/CrimsonRender.asi", renderer)

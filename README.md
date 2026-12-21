@@ -12,13 +12,34 @@
 
 升级前请同时更新客户端，保留现有证书和玩家数据。管理员命令见[更新说明](CHANGELOG.md)。
 
-### 启动与默认存档
+### 有 DLC 和无 DLC 怎么启动
 
-1. 从 Releases 下载 CrimsonDedicatedServer-0.2.2-4090.zip，解压到游戏目录之外的本地 NTFS 可写目录。停止其他游戏实例，登录持有许可的 Steam 账号。首次配置前备份个人档。
-2. 准备**专用、可分享**的 4090 存档。完成序章，离开任务演出和强制剧情，进入自由探索后正常保存并退出。测试目标场景为 2164391937。**不要用开篇场景 2164391936 的档**，否则客户端可能一直显示“场景不同”。不要求主线全通。内置 50 块碰撞数据只覆盖采样区域，同场景也可能超出覆盖范围。请核对 World-Watch.cmd 的碰撞绑定和世界就绪状态。
-3. 双击 **Launch.cmd**，首次选择完整游戏目录、监听地址及端口。按提示拖入一个含 save.save 和 lobby.save 的槽位目录，例如 %LOCALAPPDATA%\Pearl Abyss\CD\save\数字账号\slot102。两个文件必须来自同一次保存。确认 YES 后会复制到服务端隔离目录，并生成 ServerData\Starter\4090\slot102.cds。原目录不改动。新玩家将得到这份档中的角色、装备、任务等数据，务必使用允许分发的档。
-4. 按提示在本机配置 SteamCMD。后续双击 Launch.cmd 会保留现有世界。只将根目录生成的 **64 位十六进制文件名.sha256** 通过可信渠道给玩家，文件是公开模板摘要。不要分享 ServerData、private、登录文件或玩家档。自建服首次加入的校验方法见客户端 README。换档请先停服、备份整个目录，在新目录重新配置。已有角色不会自动重置。
-5. 默认端口 **TCP 和 UDP 31337**。按需配置防火墙及端口映射。0.0.0.0 仅作监听地址。开放加入允许能到达端口的玩家申请席位。用 Configure-Network.cmd 修改，World-Watch.cmd 观察，Stop.cmd 停服。看到监听成功仍须等待世界加载。
+全新部署请下载 [CrimsonDedicatedServer-0.2.2-4090-NewWorld.zip][kit]。这个完整包支持两种启动方式。解压到游戏目录之外的本地 NTFS 可写目录，备份存档，退出游戏，保持有许可的 Steam 账号在线。请按**世界存档的依赖**选择入口。
+
+| 世界类型 | 首次建服 | 以后启动 | 首次导入的碰撞数据 |
+| --- | --- | --- | --- |
+| 无 DLC，存档仅需游戏本体 | `Launch.cmd` | `Start.cmd` | `Terrain`，出生区域中心区块 `(-330, -136)` |
+| 有 DLC，存档依赖 `dlc_01` | `Start-NewWorld.cmd` | `Start-NewWorld.cmd` | `Terrain-NewWorld`，出生区域中心区块 `(-257, -102)` |
+
+#### 无 DLC，启动本体世界
+
+1. 选用只依赖本体的 4090 自由探索存档。已安装 DLC 的服主也可以选这条路径。
+2. 首次双击 **Launch.cmd**，按下方步骤导入存档。以后用 **Start.cmd** 载入已有世界。仅有本体的玩家也能使用这份模板。
+
+#### 有 DLC，启动新世界
+
+1. 在主机的 Steam 中安装并启用持有许可的 `dlc_01`，确认游戏版本仍为 4090，游戏目录中已有 `dlc\dlc_01`。加入这个世界的玩家也需要相应许可和资源。
+2. 可先双击 **Check-DLC.cmd**，选择游戏根目录。它逐一核验 120 个 DLC 文件的 SHA-256，完成后退出，不会启动游戏或服务器。
+3. 首次和以后均双击 **Start-NewWorld.cmd**。它检查 DLC 文件大小和元数据摘要，关联 Steam 已安装的资源，再进入建服或启动流程。若检查失败，请先核对安装目录、DLC 和游戏版本。改用本体入口无法消除存档对 DLC 的依赖。
+
+### 配置世界、模板与网络
+
+1. **准备专用存档。** 完成序章、离开强制剧情和任务演出，进入自由探索后正常保存并退出。目标场景为 `2164391937`。**不要使用开篇场景 `2164391936` 的存档**，否则客户端可能一直提示“场景不同”。无需通关主线。
+2. **核对地形。** 表中坐标为区块编号。每组 50 块，原点区域和对应出生区域各 25 块。即使场景相同，其他位置也可能缺少碰撞数据。超出范围的存档需要匹配的地形缓存。初次导入后切换启动脚本不会更换已有世界的缓存。
+3. **首次导入。** 按对应入口的提示确认游戏根目录、监听地址和端口。拖入一个存档槽目录，例如 `%LOCALAPPDATA%\Pearl Abyss\CD\save\数字账号\slot102`，内含同一次保存的 `save.save` 和 `lobby.save`。输入 `YES` 后，工具将存档复制到隔离目录并生成 `ServerData\Starter\4090\slot102.cds`，原档不变。**新玩家会收到模板中的角色、装备和任务进度，只选允许分享的档。** 按提示在主机上配置 SteamCMD。
+4. **自建服模板校验。** 仅通过可信渠道分发部署根目录生成的 `<服务器证书的 64 位十六进制摘要>.sha256`。文件内容为模板的 SHA-256。玩家将其原名放入 `%LOCALAPPDATA%\CrimsonCoop\TrustedStarters`。默认服直接使用匹配安装器内置的模板摘要，详见[客户端说明][player]。不要分发 `ServerData`、`private`、登录文件或玩家档。
+5. **开放加入。** 默认端口为 **TCP 和 UDP 31337**。按需配置防火墙和端口映射。`0.0.0.0` 仅作监听地址。开放加入后，能访问端口的玩家均可申请席位。用 `Configure-Network.cmd` 调整设置，打开 `World-Watch.cmd`，确认地形已绑定且世界就绪后再邀请玩家。
+6. **停服与迁移。** 用 `Stop.cmd` 正常停服。更换世界或切换存档依赖前，先备份完整部署目录，在新目录重新配置。已有角色单独保存。旧服升级请按[迁移说明](CHANGELOG.md)执行，避免将完整包直接覆盖到运行目录。
 
 ### 已实现和限制
 
@@ -28,7 +49,7 @@
 
 ### 编译环境
 
-Windows x64、Git、VS 2022 桌面 C++ 工作负载、Windows SDK、CMake 3.24+、.NET 10 SDK、PowerShell 7.3+、Python 3.14。下方命令从仓库根目录执行。发行打包还需准备固定版本的上游依赖、游戏、运行时和通过哈希校验的二进制。详见 [BUILD.md](BUILD.md)。
+Windows x64、Git、VS 2022 桌面 C++ 工作负载、Windows SDK、CMake 3.28+、.NET 10 SDK、PowerShell 7.3+、Python 3.14。下方命令从仓库根目录执行。发行打包还需准备固定版本的上游依赖、游戏、运行时和通过哈希校验的二进制。详见 [BUILD.md](BUILD.md)。编译 Null 模块前，请先按构建说明准备 SafetyHook、Zydis 和 Zycore 源码。
 
 ## English
 
@@ -36,13 +57,34 @@ The lobby now supports Oongka and logs character changes. Existing 0.2.0 and 0.2
 
 Unofficial experimental Windows x64 host for **Crimson Desert 1.0.0.4090**. Provide a complete licensed game, an online Steam desktop session and initial network access. SteamCMD alone cannot initialize the game's SteamAPI. No game, credentials, private keys or saves are distributed.
 
-### Launch and default save
+### Launching with or without DLC
 
-1. Extract the server release ZIP to a writable local NTFS directory outside the game. Back up saves, close the game and sign into Steam.
-2. Use a dedicated, shareable **free-roam** 4090 save after the prologue, outside scripted sequences. The tested target is scene 2164391937. **Do not use opening scene 2164391936**. A completed campaign is optional. The 50 collision tiles cover sampled locations only. Check terrain binding and world readiness with World-Watch.cmd.
-3. Double-click **Launch.cmd**. Choose the game folder and network settings. Drop a single slot directory containing a matching save.save and lobby.save pair into the prompt. The usual location is %LOCALAPPDATA%\Pearl Abyss\CD\save\ACCOUNT\slot102. Confirm YES to copy the slot into the isolated host profile and generate ServerData\Starter\4090\slot102.cds. Every new guest receives the template including inventory and quest progress. Only use a save you can share.
-4. Configure SteamCMD locally when prompted. Subsequent launches preserve the world. Distribute only the generated 64-hex-name .sha256 file from the host root through a trusted channel. See the client README. Keep ServerData, private, player profiles and login files private. To replace the template, stop, back up and provision a fresh directory. Existing characters are preserved separately.
-5. Allow **TCP and UDP 31337** as needed. 0.0.0.0 is a bind address only. Open join accepts seat requests from anyone who can reach the host. Configure-Network.cmd changes settings. Wait for world readiness before connecting. Stop.cmd requests shutdown.
+For a new deployment, download [CrimsonDedicatedServer-0.2.2-4090-NewWorld.zip][kit]. This full kit supports both startup paths. Extract it to a writable local NTFS folder outside the game. Back up your saves, close the game and keep Steam signed in with a licensed account. **Choose the launcher according to the world save's requirements.**
+
+| World | First setup | Later starts | Collision data used at setup |
+| --- | --- | --- | --- |
+| Base game only | `Launch.cmd` | `Start.cmd` | `Terrain`, spawn area centered on tile `(-330, -136)` |
+| Requires `dlc_01` | `Start-NewWorld.cmd` | `Start-NewWorld.cmd` | `Terrain-NewWorld`, spawn area centered on tile `(-257, -102)` |
+
+#### Without DLC · Base-game world
+
+1. Choose a build 4090 free-roam save that requires only the base game. Hosts with DLC installed can also use this option.
+2. Double-click **Launch.cmd** for the first import and follow the setup steps below. Use **Start.cmd** on subsequent launches. Players with only the base game can use this template.
+
+#### With DLC · New world
+
+1. Use Steam to install and enable a licensed copy of `dlc_01` on the host. Confirm the game is still on build 4090 and `dlc\dlc_01` exists under the game folder. Guests need the corresponding license and files too.
+2. Optionally run **Check-DLC.cmd** and select the game folder. It verifies the SHA-256 of all 120 DLC files and exits without starting the game or server.
+3. Double-click **Start-NewWorld.cmd** for both setup and later starts. It checks file sizes and metadata hashes and links the installed Steam resources. If it stops, check the game path, DLC installation and build. A DLC-dependent save still requires DLC when launched from a different script.
+
+### World, starter template and network setup
+
+1. **Prepare a dedicated save.** Save and exit normally in free roam after the prologue, outside scripted sequences. Target scene `2164391937`. **Avoid opening scene `2164391936`** to prevent a persistent scene mismatch. Completing the campaign is optional.
+2. **Check terrain coverage.** The coordinates above are tile indices. Each set covers 25 tiles around the origin and 25 around its sampled spawn. Other locations can need different collision data even in the same scene. A different launcher will not replace an existing world's cache.
+3. **Import a slot.** Confirm the game folder, bind address and port when prompted. Drop one slot folder, such as `%LOCALAPPDATA%\Pearl Abyss\CD\save\ACCOUNT\slot102`, containing `save.save` and `lobby.save` from the same save. Type `YES` to copy it to the isolated profile and create `ServerData\Starter\4090\slot102.cds`. The original stays intact. **New guests receive the character, equipment and quest progress. Only use a save you can share.** Configure SteamCMD on the host when prompted.
+4. **Verify a self-hosted template.** Share only the generated `<64-hex-server-certificate-hash>.sha256` from the host root through a trusted channel. It contains the starter template's SHA-256. Guests keep the filename and put it in `%LOCALAPPDATA%\CrimsonCoop\TrustedStarters`. The default server uses the checksum embedded in its matching installer. See the [client guide][player]. Keep `ServerData`, `private`, login files and player saves private.
+5. **Allow joins.** Configure firewall rules and port forwarding for **TCP and UDP 31337** as needed. Use `0.0.0.0` for binding only. With open join enabled, anyone who can reach the port may request a seat. Adjust settings with `Configure-Network.cmd`. Wait for `World-Watch.cmd` to show terrain binding and world readiness before inviting players.
+6. **Stop or migrate.** Use `Stop.cmd` for normal shutdown. To change worlds or DLC requirements, back up the entire deployment and provision a fresh folder. Existing characters are stored separately. For upgrades, follow the [migration notes](CHANGELOG.md) and avoid extracting a full kit over an existing server.
 
 ### Features and limits
 
@@ -50,7 +92,7 @@ Null rendering, CPU timing, private desktop loading, collision cache, colored st
 
 ### Build
 
-Windows x64, Git, VS 2022 Desktop C++, Windows SDK, CMake 3.24+, .NET 10 SDK, PowerShell 7.3+ and Python 3.14. Run from the repository root. Packaging requires additional pinned inputs listed in [BUILD.md](BUILD.md).
+Windows x64, Git, VS 2022 Desktop C++, Windows SDK, CMake 3.28+, .NET 10 SDK, PowerShell 7.3+ and Python 3.14. Run from the repository root. Packaging requires additional pinned inputs listed in [BUILD.md](BUILD.md). Prepare the pinned SafetyHook, Zydis and Zycore sources before building the Null renderer.
 
 ~~~powershell
 dotnet build coop/Server -c Release
@@ -67,3 +109,6 @@ cmake --build .work/coop-build --config Release
 Project code is GPL-3.0-only. Third-party materials retain their own terms. Game rights remain with their respective owners. Unofficial and unaffiliated.
 
 [CDMP upstream](https://github.com/itschaoticdev/cdmp/tree/2371474f65b2571739c75b9e3cb29c81d6bd273e) · [Original co-op project](https://github.com/blizz3010/CrimsonDesertCoop) · [Credits](coop/GameKit/CREDITS.md) · [Third-party notices](coop/GameKit/THIRD-PARTY-NOTICES.txt) · [LICENSE](LICENSE)
+
+[kit]: https://github.com/MeriadocNet/CrimsonDedicatedServer/releases/download/v0.2.2-4090/CrimsonDedicatedServer-0.2.2-4090-NewWorld.zip
+[player]: https://github.com/MeriadocNet/CrimsonMultiPlayer#readme
